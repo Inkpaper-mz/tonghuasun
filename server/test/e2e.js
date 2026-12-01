@@ -1089,8 +1089,8 @@ function roomMergeCheck() {
   eq('room 并档：买档价格降序（10.01 / 10.00 / 9.90）', j(out.b.map(lv => lv[0])), j([10.01, 10.00, 9.90]));
   eq('room 并档：同价合并（10.00 → 200 + 300 = 500）', j(out.b.map(lv => lv[1])), j([100, 500, 700]));
   eq('room 并档：卖档合并（10.20 → 400 + 500 = 900）', j(out.s), j([[10.20, 900]]));
-  eq('输出仍是 PROTOCOL 字段（i,p,o,h,l,pc,limitUp,limitDown,v,a,avg,b,s,tr）',
-    j(Object.keys(out).sort()), j(['a', 'avg', 'b', 'h', 'i', 'l', 'limitDown', 'limitUp', 'o', 'p', 'pc', 's', 'tr', 'v']));
+  eq('报价字段与 PROTOCOL 一致',
+    j(Object.keys(out).sort()), j(['a', 'avg', 'b', 'h', 'haltTicksLeft', 'halted', 'i', 'l', 'limitDown', 'limitUp', 'o', 'p', 'pc', 's', 'tr', 'v']));
   ok('tick 报价携带当日涨跌停（日切后客户端才能同步新限价）',
     Number.isFinite(out.limitUp) && Number.isFinite(out.limitDown),
     `limitUp=${out.limitUp} limitDown=${out.limitDown}`);
@@ -1111,6 +1111,17 @@ function roomMergeCheck() {
 
   room.engine = { getBookLevels: () => ({ bids: [], asks: [] }) };
   eq('无玩家挂单时保留行情自身档位', j(room._quoteForWire(src).b), j([[10.01, 100], [10.00, 200]]));
+  room._ensureDeps();
+  const stockId = cfg.STOCKS[0].id;
+  const quote = { ...src, i: stockId };
+  room.market.applyPolicy({ stockId, haltTicks: 2 });
+  const halted = room._quoteForWire(quote);
+  eq('停牌时立即下发行情状态', j([halted.halted, halted.haltTicksLeft]), j([true, 2]));
+  room.market.tick();
+  eq('停牌剩余时间随虚拟分钟递减', room._quoteForWire(quote).haltTicksLeft, 1);
+  room.market.tick();
+  const resumed = room._quoteForWire(quote);
+  eq('停牌到期自动恢复行情状态', j([resumed.halted, resumed.haltTicksLeft]), j([false, 0]));
   room.destroy();
 }
 

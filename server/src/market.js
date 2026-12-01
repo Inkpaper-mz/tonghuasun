@@ -934,10 +934,16 @@ class Market {
     });
   }
 
+  getHaltTicksLeft(stockId) {
+    const until = this.S.get(stockId)?.haltedUntil || 0;
+    return Math.max(0, until - this._seq);
+  }
+
   /** 撮合 / 账户需要的内部状态 */
   getState(stockId) {
     const st = this.S.get(stockId);
     if (!st) return null;
+    const haltTicksLeft = this.getHaltTicksLeft(stockId);
     return {
       id: stockId,
       name: (this.byId.get(stockId) || {}).name,
@@ -958,8 +964,8 @@ class Market {
       avgPrice: round2(this._avgPrice(st)),
       fair: isFinite(st.fair) && st.fair > 0 ? st.fair : st.price,   // 内在价值（对外只读，便于诊断/展示）
       /* 运维控制台施加的行政状态（停牌 / 救市托底），供控制台与客户端展示 */
-      halted: !!(st.haltedUntil && this._seq < st.haltedUntil),
-      haltTicksLeft: st.haltedUntil ? Math.max(0, st.haltedUntil - this._seq) : 0,
+      halted: haltTicksLeft > 0,
+      haltTicksLeft,
       floored: !!(st.floorUntil && this._seq < st.floorUntil),
       floorPrice: st.floorUntil && this._seq < st.floorUntil ? round2(st.floorPrice) : 0,
       floorTicksLeft: st.floorUntil ? Math.max(0, st.floorUntil - this._seq) : 0,

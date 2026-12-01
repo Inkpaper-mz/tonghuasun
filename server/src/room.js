@@ -631,6 +631,7 @@ class Room extends EventEmitter {
     } catch (err) { lv = null; }
     const bids = lv && Array.isArray(lv.bids) ? lv.bids : [];
     const asks = lv && Array.isArray(lv.asks) ? lv.asks : [];
+    const haltTicksLeft = this.market?.getHaltTicksLeft?.(q.i) ?? 0;
     return {
       i: q.i,
       p: q.p,
@@ -642,6 +643,8 @@ class Room extends EventEmitter {
          客户端若一直用开局快照，价格涨过旧涨停后就会误判「超过涨停价」而拒绝委托。 */
       limitUp: q.limitUp != null ? q.limitUp : q.lu,
       limitDown: q.limitDown != null ? q.limitDown : q.ld,
+      halted: haltTicksLeft > 0,
+      haltTicksLeft,
       v: q.v,
       a: q.a,
       avg: q.avg,
