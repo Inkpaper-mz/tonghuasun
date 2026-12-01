@@ -1,6 +1,6 @@
-# 同花亏 · Windows Server 部署手册
+# 同花损 · Windows Server 部署手册
 
-> 目标：在一台 Windows Server（2016 / 2019 / 2022 / 2025 均可）上把「同花亏」跑成
+> 目标：在一台 Windows Server（2016 / 2019 / 2022 / 2025 均可）上把「同花损」跑成
 > **开机自启的常驻服务**，供局域网或公网多人同时对战。
 > 全流程**不需要安装任何 npm 包**（服务端零第三方依赖），只需要 Node.js 运行时。
 
@@ -55,7 +55,7 @@ node server\server.js --host 0.0.0.0 --port 8899
 看到下面这样的输出就成功了：
 
 ```
-[ths] 同花亏 服务端已启动  http://0.0.0.0:8899
+[ths] 同花损 服务端已启动  http://0.0.0.0:8899
 [ths] 客户端目录 D:\tonghuakui\client
 [ths] WebSocket  ws://0.0.0.0:8899/ws
 ```

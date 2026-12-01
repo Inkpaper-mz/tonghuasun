@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · net.js —— 连接会话与消息路由（DESIGN.md §3.11, PROTOCOL.md §1）
+   同花损 · net.js —— 连接会话与消息路由（DESIGN.md §3.11, PROTOCOL.md §1）
    ─ 报文解析 / 限流 / 心跳 / 断线重连
    ─ 任何 handler 抛异常都被捕获（SERVER_ERROR），绝不让进程崩溃
    ═══════════════════════════════════════════════════════════════ */
@@ -122,7 +122,7 @@ class Net {
         id: room.id, mode: room.mode, status: room.status,
         players: room.playerCount ? room.playerCount() : (room.seats ? room.seats.size : 0),
         maxPlayers: room.maxPlayers,
-        endsInSec: room.endsAt ? Math.max(0, Math.round((room.endsAt - now) / 1000)) : 0,
+        elapsedSec: Math.max(0, Math.floor((now - room.startedAt) / 1000)),
         vclock: room.vclock || '',
         /* 运行时控制状态（控制台据此显示暂停/调速/休市） */
         paused: !!room.paused,
@@ -178,7 +178,6 @@ class Net {
       modes: (c.MODES || []).map(m => ({ id: m.id, name: m.name, maxPlayers: m.maxPlayers })),
       maxPlayers: Number(c.MAX_PLAYERS) || 30,
       playerCountOptions: c.PLAYER_COUNT_OPTIONS || [2, 4, 6, 8, 12, 16, 20, 24, 30],
-      durations: (c.DURATIONS || []).map(d => ({ sec: d.sec, name: d.name })),
       startCashOptions: (c.START_CASH_OPTIONS || []).slice(),
       fee: Object.assign({}, c.FEE),
       lotSize: c.LOT_SIZE,
@@ -255,15 +254,12 @@ class Net {
       if (!mode) return this._error(sess.conn, 'BAD_REQUEST', '非法的对战模式，可选：1v1 / ffa / team', reqId);
       const hardMax = Math.min(Number(this.config.MAX_PLAYERS) || 30, mode.maxPlayers);
       const maxPlayers = util.clamp(Math.round(Number(msg.maxPlayers) || mode.maxPlayers), 2, hardMax);
-      const durationSec = (this.config.DURATIONS || []).some(d => d.sec === Number(msg.durationSec))
-        ? Number(msg.durationSec) : this.config.DEFAULT_DURATION_SEC;
       const startCash = (this.config.START_CASH_OPTIONS || []).indexOf(Number(msg.startCash)) >= 0
         ? Number(msg.startCash) : this.config.DEFAULT_START_CASH;
       const room = this.lobby.createRoom(p, {
         mode: mode.id,
         name: typeof msg.name === 'string' ? msg.name : '',
         maxPlayers,
-        durationSec,
         startCash,
         fillBots: msg.fillBots !== false,
         reqId,
@@ -288,7 +284,7 @@ class Net {
       const modes = this.config.MODES || [];
       const mode = modes.find(m => m.id === msg.mode);
       if (!mode) return this._error(sess.conn, 'BAD_REQUEST', '非法的对战模式，可选：1v1 / ffa / team', reqId);
-      /* 人数上限与「AI 补齐」必须透传：以前这里只传模式/时长/资金，
+      /* 人数上限与「AI 补齐」必须透传：以前这里只传模式/资金，
          玩家在大厅选的 30 人 + 关掉 AI 补齐 对快速匹配完全无效。 */
       const hardMax = Math.min(Number(this.config.MAX_PLAYERS) || 30, mode.maxPlayers);
       const wantMax = msg.maxPlayers != null && msg.maxPlayers !== ''
@@ -298,7 +294,6 @@ class Net {
         mode: mode.id,
         maxPlayers: wantMax,
         fillBots: msg.fillBots !== false,
-        durationSec: msg.durationSec,
         startCash: msg.startCash,
         reqId,
       });
@@ -450,14 +445,14 @@ class Net {
       this._reply(sess.conn, reqId, Object.assign({}, this._adminState(Date.now()), res, { t: 'admin:event' }));
     };
 
-    /* 运行时控制：暂停/继续、调速、强制休市、跳到下一交易日 */
+    /* 运行时控制：暂停/继续、调速、休市、跳日和结算 */
     R['admin:control'] = (sess, msg, reqId) => {
       const a = adminKeyOk(msg);
       if (!a.ok) return this._error(sess.conn, a.code, a.msg, reqId);
       let rooms = this.lobby.playingRooms();
       if (msg.roomId) {
         const one = this.lobby.rooms && this.lobby.rooms.get ? this.lobby.rooms.get(String(msg.roomId)) : null;
-        rooms = one ? [one] : [];
+        rooms = one && (msg.action !== 'end' || one.status === 'playing') ? [one] : [];
       }
       if (!rooms.length) return this._error(sess.conn, 'NO_MATCH', '当前没有进行中的对局', reqId);
       const results = [];

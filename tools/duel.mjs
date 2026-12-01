@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · 双人联网对战验收工具（真实服务端 + 两个真实浏览器页面）
+   同花损 · 双人联网对战验收工具（真实服务端 + 两个真实浏览器页面）
    用法： node tools/duel.mjs [--port 8899] [--shot 前缀]
    仅用于开发验收，不参与运行时。Node >= 22。
    ═══════════════════════════════════════════════════════════════ */
@@ -112,7 +112,7 @@ check(la.id !== lb.id, '两名玩家 id 不同', `${la.id} / ${lb.id}`);
 console.log('\n\x1b[36m▌2. 建房 → B 加入 → 准备 → 开局\x1b[0m');
 const roomId = await A.eval(`
   const v = window.__ths.state, net = window.__ths.ctx.net;
-  net.send('room:create', { mode: 'ffa', maxPlayers: 4, durationSec: 900, startCash: 1000000, fillBots: false });
+  net.send('room:create', { mode: 'ffa', maxPlayers: 4, startCash: 1000000, fillBots: false });
   for (let i = 0; i < 60 && !v.room; i++) await new Promise(r => setTimeout(r, 200));
   return (v.room && v.room.id) || '';
 `);
@@ -149,7 +149,7 @@ const started = await A.eval(`
   await new Promise(r => setTimeout(r, 400));
   net.send('room:start');
   for (let i = 0; i < 80 && !v.match; i++) await new Promise(r => setTimeout(r, 250));
-  return JSON.stringify({ match: !!v.match, stocks: v.stocks.size, view: v.view, endsAt: v.match && v.match.endsAt });
+  return JSON.stringify({ match: !!v.match, stocks: v.stocks.size, view: v.view });
 `);
 const st = JSON.parse(started);
 check(st.match, '房主开局成功', `stocks=${st.stocks}, view=${st.view}`);

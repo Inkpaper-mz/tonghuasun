@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · server/test/e2e.js —— 真实服务端端到端自动化测试
+   同花损 · server/test/e2e.js —— 真实服务端端到端自动化测试
    ─ 在子进程里启动 server/server.js（真 HTTP + 真 WebSocket，默认 --tick 100 加速）
    ─ 客户端用 Node 24 内置全局 WebSocket
    ─ 覆盖：静态托管 / 登录 / 建房 / 加入 / 准备 / 开局 / tick 行情 / 下单成交 / T+1 /
@@ -376,7 +376,7 @@ let R2 = null;
 let Q = null;
 
 async function main() {
-  console.log('\x1b[1m同花亏 · 服务端端到端测试（e2e）\x1b[0m');
+  console.log('\x1b[1m同花损 · 服务端端到端测试（e2e）\x1b[0m');
   console.log(`服务端 ${SERVER_JS}\n端口 ${PORT} · tick ${TICK_MS}ms · 数据文件 ${DATA_FILE}`);
 
   /* ─────────── 0. 启动 + 静态托管 ─────────── */
@@ -395,7 +395,7 @@ async function main() {
   const welcome = await tryWait(A, 'welcome', () => true, 5000);
   ok('连接后立即收到 welcome', !!welcome);
   if (welcome) {
-    eq('welcome.server = 同花亏', welcome.server, '同花亏');
+    eq('welcome.server = 同花损', welcome.server, '同花损');
     eq('welcome.tickMs 与命令行一致', welcome.tickMs, TICK_MS);
     ok('welcome 含 version/serverTime/online', !!welcome.version && Number(welcome.serverTime) > 0 && Number.isFinite(Number(welcome.online)));
   }
@@ -405,8 +405,8 @@ async function main() {
   eq('A 昵称正确', A.player && A.player.nick, NICK_A);
   eq('A 头像正确', A.player && A.player.avatar, 3);
   ok('login_ok 含 token / player / config', !!A.token && !!A.player && !!A.config);
-  ok('config 含 modes/durations/startCashOptions/fee/lotSize', !!A.config &&
-    A.config.modes.length === 3 && A.config.durations.length === 3 &&
+  ok('config 含 modes/startCashOptions/fee/lotSize，且不再提供时长选项', !!A.config &&
+    A.config.modes.length === 3 && !('durations' in A.config) &&
     A.config.startCashOptions.length === 3 && !!A.config.fee && A.config.lotSize === 100);
   eq('config.tickMs 与 tick 一致', A.config && A.config.tickMs, TICK_MS);
   eq('config.virtualDayTicks = 120（上午盘 09:30-11:30）', A.config && A.config.virtualDayTicks, 120);
@@ -432,7 +432,7 @@ async function main() {
     eq('建房后人数 = 1', roomJoined.room.players.length, 1);
     eq('建房后状态 = waiting', roomJoined.room.status, 'waiting');
     eq('房主 = A', roomJoined.room.hostId, A.player.id);
-    eq('durationSec = 900', roomJoined.room.durationSec, 900);
+    ok('建房忽略旧客户端传来的 durationSec', !('durationSec' in roomJoined.room));
     eq('startCash = 1000000', roomJoined.room.startCash, 1000000);
     eq('mode = 1v1 / maxPlayers = 2', `${roomJoined.room.mode}/${roomJoined.room.maxPlayers}`, '1v1/2');
     eq('you.id = A', roomJoined.you && roomJoined.you.id, A.player.id);
@@ -469,10 +469,10 @@ async function main() {
   const matchId = gsA.match.id;
   const metaById = new Map((gsA.stocks || []).map(s => [s.id, s]));
   eq('game:start.stocks.length = 61', (gsA.stocks || []).length, 61);
-  ok('game:start.match 字段齐全（endsAt/startCash/tickMs/virtualDayTicks/sectors）',
-    gsA.match.mode === '1v1' && gsA.match.durationSec === 900 && gsA.match.startCash === 1000000 &&
+  ok('game:start.match 含开局时间、资金、行情配置，无预定结束时间',
+    gsA.match.mode === '1v1' && !('durationSec' in gsA.match) && gsA.match.startCash === 1000000 &&
     gsA.match.tickMs === TICK_MS && gsA.match.virtualDayTicks === DAY_TICKS &&
-    gsA.match.endsAt > gsA.match.startedAt && Array.isArray(gsA.match.sectors) && gsA.match.sectors.length > 0);
+    gsA.match.startedAt > 0 && !('endsAt' in gsA.match) && Array.isArray(gsA.match.sectors) && gsA.match.sectors.length > 0);
   eq('1v1 模式 game:start.teams = null', gsA.teams, null);
   ok('每只股票有 prevClose/limitUp/limitDown/lotSize', (gsA.stocks || []).every(s =>
     Number(s.prevClose) > 0 && Number(s.limitUp) > Number(s.prevClose) &&
@@ -618,7 +618,7 @@ async function main() {
   const rankB = await tryWait(B, 'rank', m => (m.list || []).some(r => r.isMe), 10000);
   ok('A / B 都收到 rank', !!rankA && !!rankB);
   if (rankA && rankB) {
-    ok('rank 含 endsAt/vclock/list', Number(rankA.endsAt) > 0 && !!rankA.vclock && Array.isArray(rankA.list));
+    ok('rank 含 vclock/list，无结束倒计时', !('endsAt' in rankA) && !!rankA.vclock && Array.isArray(rankA.list));
     const meA = rankA.list.filter(r => r.isMe);
     const meB = rankB.list.filter(r => r.isMe);
     eq('A 的 rank 里 isMe 只有 1 个', meA.length, 1);
@@ -995,6 +995,29 @@ async function main() {
     const bad = await tryWait(Q, 'error', m => m.reqId === 'ai3', 5000);
     eq('非法股票代码 → BAD_REQUEST', bad && bad.code, 'BAD_REQUEST');
   }
+  section('12c. 运维控制台结束并结算');
+  const quickRoomId = qJoined.room.id;
+  const key = process.env.THK_E2E_ADMIN_KEY || fs.readFileSync(path.join(path.dirname(DATA_FILE), 'admin-key.txt'), 'utf8').trim();
+  const admin = new Client('ADM-END');
+  await admin.connect();
+  try {
+    const denied = await safeRequest(Q, 'admin:control', { action: 'end', roomId: quickRoomId }, 'error', 5000);
+    eq('玩家无密钥无法结束对局', denied.code, 'ADMIN_DENIED');
+    const snapshot = await admin.request('admin:auth', { key }, 'admin:state', 5000);
+    ok('对局继续运行，控制台返回已用时', snapshot.rooms.some(r => r.id === quickRoomId && r.elapsedSec >= 0));
+    await admin.request('admin:control', { key, action: 'pause', roomId: quickRoomId }, 'admin:control', 5000);
+    const gameOver = tryWait(Q, 'game:over', m => m.result.matchId === qStart.match.id, 5000);
+    const ended = await admin.request('admin:control', { key, action: 'end', roomId: quickRoomId }, 'admin:control', 5000);
+    ok('已暂停的对局可结束，且从进行中列表移除', ended.results[0].matchId === qStart.match.id &&
+      !ended.rooms.some(r => r.id === quickRoomId));
+    const settled = await gameOver;
+    ok('玩家收到管理员结算、实际用时和排名', settled && settled.result.reason === 'admin_end' &&
+      settled.result.elapsedMs > 0 && settled.result.rank.some(r => !r.isBot));
+    const repeated = await safeRequest(admin, 'admin:control', { key, action: 'end', roomId: quickRoomId }, 'error', 5000);
+    eq('重复结算返回 NO_MATCH', repeated.code, 'NO_MATCH');
+  } finally {
+    admin.close();
+  }
   Q.close();
 
   /* ─────────── 13. 五档并档：确定性逻辑校验 ─────────── */
@@ -1054,7 +1077,7 @@ function roomMergeCheck() {
     cfg = require('../src/config');
   } catch (err) { ok('require room.js', false, String(err.message || err)); return; }
 
-  const room = new Room({ config: cfg, mode: '1v1', maxPlayers: 2, durationSec: 300, startCash: 1000000 });
+  const room = new Room({ config: cfg, mode: '1v1', maxPlayers: 2, startCash: 1000000 });
   const src = {
     i: 'T0001', p: 10.10, o: 10.00, h: 10.30, l: 9.95, pc: 10.00,
     limitUp: 11.00, limitDown: 9.00, v: 10000, a: 101000, avg: 10.10,

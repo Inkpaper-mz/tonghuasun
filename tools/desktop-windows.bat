@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title 同花亏 TongHuaKui
+title 同花损 TongHuaSun
 cd /d "%~dp0.."
 
 where node >nul 2>nul
@@ -11,7 +11,7 @@ if errorlevel 1 (
 )
 
 REM 1) 后台启动服务端（窗口最小化）
-start "同花亏服务端" /min cmd /c "node server\server.js"
+start "同花损服务端" /min cmd /c "node server\server.js"
 
 REM 2) 等待端口就绪
 set /a tries=0

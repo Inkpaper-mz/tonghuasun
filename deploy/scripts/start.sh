@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════
-# 同花亏 · Linux/macOS 启动脚本
+# 同花损 · Linux/macOS 启动脚本
 #   用法： ./scripts/start.sh [--port 8899] [--host 127.0.0.1] [--tick 1000]
 #   环境变量：THK_PORT / THK_HOST / THK_DATA / THK_TICK
 # ═══════════════════════════════════════════════════════════════
@@ -28,7 +28,7 @@ export THK_HOST="${THK_HOST:-127.0.0.1}"      # 公网部署请保持 127.0.0.1�
 export THK_PORT="${THK_PORT:-8899}"
 export THK_DATA="${THK_DATA:-$ROOT/data/store.json}"
 
-echo "== 同花亏服务端 =="
+echo "== 同花损服务端 =="
 echo "  node      : $NODE_BIN ($("$NODE_BIN" -v))"
 echo "  目录      : $ROOT"
 echo "  监听      : $THK_HOST:$THK_PORT"

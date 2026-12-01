@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · views/login.js —— 登录窗（Windows 对话框风格）
+   同花损 · views/login.js —— 登录窗（Windows 对话框风格）
    接口（DESIGN.md §4.4）：renderLogin(ctx) -> { destroy() }
    ═══════════════════════════════════════════════════════════════ */
 
@@ -54,7 +54,7 @@ export function renderLogin(ctx) {
   /* 标题栏 */
   const hd = el('div', { class: 'v-win-hd' });
   hd.appendChild(el('span', { class: 'v-win-ico', text: '亏' }));
-  hd.appendChild(el('span', { class: 'v-win-title', text: '同花亏 — 用户登录' }));
+  hd.appendChild(el('span', { class: 'v-win-title', text: '同花损 — 用户登录' }));
   const hdX = el('button', { class: 'v-win-x', text: '✕', title: '不登录，先看看（Mock 数据已就绪）' });
   hdX.onclick = () => ctx.toast('当前是本地演示版本（Mock 数据），直接登录即可开玩', 'info');
   hd.appendChild(hdX);
@@ -64,7 +64,7 @@ export function renderLogin(ctx) {
   const body = el('div', { class: 'v-login-body' });
 
   const side = el('div', { class: 'v-login-side' });
-  side.appendChild(el('div', { class: 'v-logo', html: '<span class="v-logo-mark">亏</span><span class="v-logo-text">同花亏</span>' }));
+  side.appendChild(el('div', { class: 'v-logo', html: '<span class="v-logo-mark">亏</span><span class="v-logo-text">同花损</span>' }));
   side.appendChild(el('div', { class: 'v-slogan', text: '同样的行情，不同的亏损。' }));
   const feat = el('div', { class: 'v-feats' });
   for (const [ico, t, d] of featuresOf(ctx)) {
@@ -132,7 +132,7 @@ export function renderLogin(ctx) {
 
   /* 底栏 */
   const foot = el('div', { class: 'v-login-foot' });
-  foot.appendChild(el('span', { class: 'v-ver', text: '同花亏 商业模拟对战平台 ' + VERSION }));
+  foot.appendChild(el('span', { class: 'v-ver', text: '同花损 商业模拟对战平台 ' + VERSION }));
   const status = el('span', { class: 'v-status' });
   const dot = el('i', { class: 'dot ' + (S.connected ? 'dot-green' : 'dot-yellow') });
   status.appendChild(dot);
@@ -192,7 +192,7 @@ export function renderLogin(ctx) {
     refreshStatus();
     if (guest) {
       ctx.toast('已为你开启 AI 演示对局，倒计时后开盘', 'info');
-      ctx.net.send('room:quick', { mode: 'ffa', durationSec: 900, startCash: 1000000 });
+      ctx.net.send('room:quick', { mode: 'ffa', startCash: 1000000 });
     } else {
       const p = m && m.player;
       ctx.toast(p ? `登录成功：${p.nick} · ${p.tier} ${p.elo}` : '登录成功', 'success');

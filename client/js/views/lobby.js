@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · views/lobby.js —— 对战大厅
+   同花损 · views/lobby.js —— 对战大厅
    接口（DESIGN.md §4.4）：renderLobby(ctx) -> { destroy() }
    ═══════════════════════════════════════════════════════════════ */
 
@@ -10,7 +10,6 @@ const MODE_CARDS = [
   { id: 'ffa', name: '多人混战', icon: '💥', desc: '最多 30 人同场竞技，最后赢家只有一个', maxPlayers: 30 },
   { id: 'team', name: '红蓝团战', icon: '🚩', desc: '红蓝两队对抗，最多 30 人，按队伍平均收益率结算', maxPlayers: 30 },
 ];
-const DURATIONS = [{ sec: 300, name: '5 分钟' }, { sec: 900, name: '15 分钟' }, { sec: 1800, name: '30 分钟' }];
 const CASHS = [{ v: 100000, n: '10 万' }, { v: 1000000, n: '100 万' }, { v: 5000000, n: '500 万' }];
 const MODE_NAME = { '1v1': '1v1 单挑', ffa: '多人混战', team: '红蓝团战' };
 /* 房间列表模式筛选（全部 / 三种模式） */
@@ -38,7 +37,6 @@ export function renderLobby(ctx) {
   let destroyed = false;
 
   let mode = 'ffa';
-  let durationSec = 900;
   let startCash = 1000000;
   let fillBots = true;
 
@@ -110,7 +108,6 @@ export function renderLobby(ctx) {
     return { box, btns, getCur };
   }
 
-  const segDur = seg('对局时长', DURATIONS.map((d) => ({ v: d.sec, name: d.name })), () => durationSec, (v) => { durationSec = v; });
   const segCash = seg('初始资金', CASHS.map((c) => ({ v: c.v, name: c.n })), () => startCash, (v) => { startCash = v; });
 
   /* 人数上限（1v1 固定 2 人，其余模式 2~30 可选） */
@@ -119,7 +116,6 @@ export function renderLobby(ctx) {
   let maxPlayers = MAX_CAP;
   const segCount = seg('人数上限', COUNT_OPTS.filter((v) => v <= MAX_CAP).map((v) => ({ v, name: v + ' 人' })),
     () => maxPlayers, (v) => { maxPlayers = v; });
-  params.appendChild(segDur.box);
   params.appendChild(segCash.box);
   params.appendChild(segCount.box);
 
@@ -217,7 +213,6 @@ export function renderLobby(ctx) {
 
   function syncParams() {
     for (const c of modeCards) c.classList.toggle('sel', c.dataset.mode === mode);
-    for (const b of segDur.btns) b.classList.toggle('sel', Number(b.dataset.v) === durationSec);
     for (const b of segCash.btns) b.classList.toggle('sel', Number(b.dataset.v) === startCash);
     for (const b of segCount.btns) b.classList.toggle('sel', Number(b.dataset.v) === maxPlayers);
     segCount.box.classList.toggle('hidden', mode === '1v1');   // 1v1 固定 2 人
@@ -378,7 +373,7 @@ export function renderLobby(ctx) {
 
     const sig = [
       all.length, roomFilterMode, onlyJoinable ? 1 : 0, pendingJoinId,
-      rooms.map((r) => [r.id, r.playerCount, r.maxPlayers, r.status, r.mode, r.durationSec, r.startCash, r.hostNick].join(',')).join(';'),
+      rooms.map((r) => [r.id, r.playerCount, r.maxPlayers, r.status, r.mode, r.startCash, r.hostNick].join(',')).join(';'),
     ].join('|');
     if (sig === roomsSig) return;
     roomsSig = sig;
@@ -398,7 +393,7 @@ export function renderLobby(ctx) {
     const table = el('table', { class: 'tbl striped v-room-tbl' });
     const thead = el('thead');
     const tr = el('tr');
-    for (const [t, cls] of [['房间号', 'l'], ['房主', 'l'], ['模式', 'l'], ['人数', ''], ['状态', ''], ['时长', ''], ['初始资金', ''], ['操作', 'c']]) {
+    for (const [t, cls] of [['房间号', 'l'], ['房主', 'l'], ['模式', 'l'], ['人数', ''], ['状态', ''], ['初始资金', ''], ['操作', 'c']]) {
       const th = el('th', { class: cls, text: t });
       tr.appendChild(th);
     }
@@ -416,7 +411,6 @@ export function renderLobby(ctx) {
       const st = el('td', { class: 'c' });
       st.appendChild(el('span', { class: 'tag ' + tag.cls, text: tag.text }));
       r.appendChild(st);
-      r.appendChild(el('td', { class: 'num', text: (room.durationSec / 60) + ' 分钟' }));
       r.appendChild(el('td', { class: 'num', text: fmtMoney(room.startCash) }));
 
       const op = el('td', { class: 'c' });
@@ -497,7 +491,6 @@ export function renderLobby(ctx) {
       return d;
     };
     meta.appendChild(kv('模式', MODE_NAME[room.mode] || room.mode));
-    meta.appendChild(kv('时长', (room.durationSec / 60) + ' 分钟'));
     meta.appendChild(kv('初始资金', fmtMoney(room.startCash)));
     meta.appendChild(kv('人数', `${room.players.length}/${room.maxPlayers}`));
     meta.appendChild(kv('AI 补齐', room.fillBots ? '开' : '关'));
@@ -565,10 +558,9 @@ export function renderLobby(ctx) {
   btnQuick.onclick = () => {
     const mp = effectiveMaxPlayers();
     const fill = !!fillBots;
-    ctx.net.send('room:quick', { mode, durationSec, startCash, maxPlayers: mp, fillBots: fill });
+    ctx.net.send('room:quick', { mode, startCash, maxPlayers: mp, fillBots: fill });
     const bits = [
       MODE_NAME[mode] || mode,
-      `${durationSec / 60} 分钟`,
       fmtMoney(startCash),
       `上限 ${mp} 人`,
       fill ? '人数不足用 AI 补齐' : '不用 AI 补齐，人数不足就继续等真人',
@@ -583,7 +575,7 @@ export function renderLobby(ctx) {
     ctx.net.send('room:create', {
       name: `${(S.player && S.player.nick) || '我'}的房`,
       mode, maxPlayers: effectiveMaxPlayers(),
-      durationSec, startCash, fillBots, reqId,
+      startCash, fillBots, reqId,
     });
     ctx.toast('正在创建房间…', 'info');
     if (createTimer) clearTimeout(createTimer);

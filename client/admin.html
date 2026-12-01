@@ -4,15 +4,15 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="color-scheme" content="dark" />
-<title>同花亏 · 运维控制台</title>
+<title>同花损 · 运维控制台</title>
 <link rel="stylesheet" href="./css/admin.css" />
 </head>
 <body>
 <!-- ═══════════════════════════════════════════════════════════════
-     同花亏 · 运维控制台（OPS Console）
+     同花损 · 运维控制台（OPS Console）
      三栏 + 底部日志；纯静态骨架，全部动态内容由 js/admin.js 用
      DOM API + textContent 写入（绝不 innerHTML 拼接外部数据）。
-     仅消费服务端已实现的 admin:auth / admin:event / admin:state 协议。
+     支持 admin:auth / admin:event / admin:control / admin:state 协议。
      ═══════════════════════════════════════════════════════════════ -->
 <div class="adm" id="adminApp" data-authed="0">
 
@@ -20,7 +20,7 @@
   <div class="adm-gate" id="admGate" data-state="waiting">
     <div class="adm-gate-card">
       <div class="adm-gate-logo" aria-hidden="true">🛠️</div>
-      <h1 class="adm-gate-title">同花亏 · 运维控制台</h1>
+      <h1 class="adm-gate-title">同花损 · 运维控制台</h1>
       <p class="adm-gate-sub">
         输入管理密钥以启用「上帝之手」，对进行中的对局投放宏观 / 板块 / 个股事件。
       </p>
@@ -41,7 +41,7 @@
   <header class="adm-top">
     <div class="adm-brand">
       <span class="adm-brand-mark" aria-hidden="true">🛠️</span>
-      <span class="adm-brand-title">同花亏 · 运维控制台</span>
+      <span class="adm-brand-title">同花损 · 运维控制台</span>
       <span class="adm-brand-sub">OPS</span>
     </div>
     <div class="adm-topstats">
@@ -148,7 +148,7 @@
       <div class="adm-rooms" id="roomList"></div>
       </div><!-- /.adm-right-scroll -->
 
-      <!-- 对局控制：暂停/继续 · 调速 · 强制休市 · 跳到下一交易日
+      <!-- 对局控制：暂停/继续 · 调速 · 休市 · 跳日 · 结算
            （常驻右栏底部，不随盘面滚动） -->
       <div class="adm-ctrlpanel" id="gameCtrl">
         <div class="adm-colhead">
@@ -179,6 +179,7 @@
           <div class="adm-crow">
             <button id="btnNextDay" class="adm-btn" type="button">⏭ 跳到下一交易日</button>
             <span class="adm-dim" id="ctrlDay"></span>
+            <button id="btnEndGame" class="adm-btn adm-btn-danger" type="button" disabled>结束并结算</button>
           </div>
         </div>
       </div>

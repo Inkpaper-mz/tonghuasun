@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════
-#  同花亏 · macOS .app 构建脚本
+#  同花损 · macOS .app 构建脚本
 #
 #    bash tools/build-macos-app.sh
 #
-#  产物： dist/同花亏.app
+#  产物： dist/同花损.app
 #  特性： 原生 WKWebView 窗口（不依赖 Chrome/Electron）
 #         内嵌 Node 运行时（BUNDLE_NODE=0 可跳过，改用系统 Node）
 #         自动生成图标、Info.plist、临时签名
@@ -18,7 +18,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
-APP_NAME="同花亏"
+APP_NAME="同花损"
 BUNDLE_ID="com.tonghuakui.app"
 VERSION="1.0.0"
 DIST="$ROOT/dist"
@@ -136,7 +136,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 	<key>CFBundleIconFile</key><string>icon</string>
 	<key>LSMinimumSystemVersion</key><string>11.0</string>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSHumanReadableCopyright</key><string>同花亏 TongHuaKui $VERSION · 虚构行情，仅供娱乐</string>
+	<key>NSHumanReadableCopyright</key><string>同花损 TongHuaSun $VERSION · 虚构行情，仅供娱乐</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key><true/>

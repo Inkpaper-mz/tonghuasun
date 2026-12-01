@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title 同花亏 TongHuaKui - 服务端
+title 同花损 TongHuaSun - 服务端
 cd /d "%~dp0.."
 
 where node >nul 2>nul
@@ -14,7 +14,7 @@ if errorlevel 1 (
 )
 
 echo ============================================================
-echo            同花亏 TongHuaKui  商业模拟对战平台
+echo            同花损 TongHuaSun  商业模拟对战平台
 echo ============================================================
 echo   本机访问 : http://127.0.0.1:8899
 echo   局域网   : http://本机IP:8899

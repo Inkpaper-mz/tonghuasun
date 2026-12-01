@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · room.js —— 一个房间 = 一局对战（DESIGN.md §3.10）
+   同花损 · room.js —— 一个房间 = 一局对战（DESIGN.md §3.10）
    ─ 状态机：waiting → countdown → playing → finished
    ─ timer 循环：setTimeout 链式 + 累计误差修正（nextAt = startedAt + seq*TICK_MS）
    ─ 只 require 其它模块，绝不修改 market/engine/portfolio/bot/news/elo/store
@@ -54,7 +54,7 @@ function mergeSide(base, extra, side) {
 
 class Room extends EventEmitter {
   /**
-   * @param {{id?:string, name?:string, mode?:string, maxPlayers?:number, durationSec?:number,
+   * @param {{id?:string, name?:string, mode?:string, maxPlayers?:number,
    *          startCash?:number, fillBots?:boolean, lobby?:object, config:object,
    *          market?:object, engine?:object, news?:object}} opts
    */
@@ -69,7 +69,6 @@ class Room extends EventEmitter {
     this.mode = opts.mode || 'ffa';
     const hardMax = Number(cfg.MAX_PLAYERS) > 0 ? Number(cfg.MAX_PLAYERS) : MAX_PLAYERS;
     this.maxPlayers = Math.max(2, Math.min(hardMax, Math.round(Number(opts.maxPlayers) || 2)));
-    this.durationSec = Math.max(30, Math.round(Number(opts.durationSec) || cfg.DEFAULT_DURATION_SEC || 900));
     this.startCash = r2(Number(opts.startCash) || cfg.DEFAULT_START_CASH || 1000000);
     this.fillBots = opts.fillBots === true;
     this.fillTo = Math.max(0, Math.round(Number(opts.fillTo) || 0));   // 快速匹配：AI 补齐到多少人（0 = 用默认）
@@ -98,7 +97,6 @@ class Room extends EventEmitter {
 
     this.createdAt = Date.now();
     this.startedAt = 0;
-    this.endsAt = 0;
     this.seq = 0;
     this.vtime = 0;
     this.vclock = '09:30';
@@ -370,13 +368,10 @@ class Room extends EventEmitter {
     const now = Date.now();
     this.matchId = util.uid('m');
     this.startedAt = now;
-    this.endsAt = now + this.durationSec * 1000;
     this.match = {
       id: this.matchId,
       mode: this.mode,
-      durationSec: this.durationSec,
       startedAt: now,
-      endsAt: this.endsAt,
       startCash: this.startCash,
       tickMs: this.tickMs,
       virtualDayTicks: Math.round(Number(this.config.VIRTUAL_DAY_TICKS) || 240),
@@ -384,6 +379,7 @@ class Room extends EventEmitter {
     };
 
     this.seq = 0;
+    this._lastTk = null;
     this.vtime = this.market.vtime || now;
     this.vclock = this.market.vclock || '09:30';
     this.dayIndex = this.market.dayIndex || 0;
@@ -428,7 +424,7 @@ class Room extends EventEmitter {
     this._broadcastRank();
     this._scheduleTick();
     this.emit('start', this.match);
-    this.log.ok(`开局 ${this.matchId} · ${this.mode} · ${this.seats.size} 人 · ${this.durationSec}s`);
+    this.log.ok(`开局 ${this.matchId} · ${this.mode} · ${this.seats.size} 人`);
   }
 
   /* ═══════════════ tick 循环（setTimeout 链式 + 误差修正） ═══════════════ */
@@ -451,10 +447,9 @@ class Room extends EventEmitter {
 
       /* ── 运维控制台「暂停」：行情与撮合全部冻结，只保留心跳与账户推送 ── */
       if (this.paused) {
-        this.broadcast({ t: 'break', paused: true, leftSec: 0, totalSec: 0, dayIndex: this.dayIndex, vclock: this.vclock, endsAt: this.endsAt });
+        this.broadcast({ t: 'break', paused: true, leftSec: 0, totalSec: 0, dayIndex: this.dayIndex, vclock: this.vclock });
         this._detectOrderChanges();
         this._pushAccounts(null, false);
-        if (Date.now() >= this.endsAt) { this.finish('timeup'); return; }
         this._scheduleTick();
         return;
       }
@@ -467,7 +462,6 @@ class Room extends EventEmitter {
         catch (err) { /* ignore */ }
         this._detectOrderChanges();
         this._pushAccounts(null, false);
-        if (Date.now() >= this.endsAt) { this.finish('timeup'); return; }
         this._scheduleTick();
         return;
       }
@@ -526,8 +520,6 @@ class Room extends EventEmitter {
       this._detectOrderChanges();
       if (this.seq % 3 === 0) this._broadcastRank();
       this._pushAccounts(tk, false);
-
-      if (Date.now() >= this.endsAt) { this.finish('timeup'); return; }
     } catch (err) {
       this.log.error('tick 异常', err && err.stack ? err.stack : err);
     }
@@ -535,16 +527,21 @@ class Room extends EventEmitter {
   }
 
   /**
-   * 运维控制台运行时控制：暂停/继续、调速、强制休市、跳到下一交易日。
-   * @param {'pause'|'resume'|'speed'|'break'|'endbreak'|'nextday'} action
+   * 运维控制台运行时控制：暂停/继续、调速、休市、跳日和结算。
+   * @param {'pause'|'resume'|'speed'|'break'|'endbreak'|'nextday'|'end'} action
    * @param {{seconds?:number, minuteTicks?:number}} opts
    */
   adminControl(action, opts = {}) {
     const sys = (text) => this.broadcast({ t: 'chat', from: 'system', nick: '系统', system: true, time: Date.now(), text });
     switch (String(action)) {
+      case 'end': {
+        const result = this.finish('admin_end');
+        if (!result) return { ok: false, msg: '该对局已结束或尚未开始' };
+        return { ok: true, action, matchId: result.matchId };
+      }
       case 'pause':
         this.paused = true;
-        this.broadcast({ t: 'break', paused: true, leftSec: 0, totalSec: 0, dayIndex: this.dayIndex, vclock: this.vclock, endsAt: this.endsAt });
+        this.broadcast({ t: 'break', paused: true, leftSec: 0, totalSec: 0, dayIndex: this.dayIndex, vclock: this.vclock });
         sys('⏸ 管理员暂停了本局，等待继续…');
         return { ok: true, action, paused: true };
       case 'resume':
@@ -595,7 +592,6 @@ class Room extends EventEmitter {
       dayIndex: this.dayIndex,
       vclock: this.vclock,
       nextOpen: '09:30',
-      endsAt: this.endsAt,
     });
   }
 
@@ -768,7 +764,7 @@ class Room extends EventEmitter {
       const p = e.player;
       if (!p || p.isBot || !p.conn) continue;
       const list = base.map(r => Object.assign({}, r, { isMe: r.id === p.id }));
-      p.send({ t: 'rank', endsAt: this.endsAt, vclock: this.vclock, list });
+      p.send({ t: 'rank', vclock: this.vclock, list });
     }
   }
 
@@ -779,7 +775,7 @@ class Room extends EventEmitter {
       id: r.id, nick: r.nick, avatar: r.avatar, assets: r.assets, returnPct: r.returnPct,
       isBot: r.isBot, isMe: r.id === player.id, tier: r.tier, team: r.team, todayPnl: r.todayPnl,
     }));
-    player.send({ t: 'rank', endsAt: this.endsAt, vclock: this.vclock, list });
+    player.send({ t: 'rank', vclock: this.vclock, list });
   }
 
   _accountSig(pf) {
@@ -940,13 +936,22 @@ class Room extends EventEmitter {
   /* ═══════════════ 结算 ═══════════════ */
 
   /**
-   * @param {'timeup'|'forfeit'|'host_end'} reason
+   * @param {'admin_end'|'forfeit'} reason
    */
-  finish(reason = 'timeup') {
+  finish(reason) {
     if (this.status !== PLAYING) return null;
     this._clearTimers();
     this.status = FINISHED;
+    this.paused = false;
+    this.breakUntil = 0;
+    this.breakLeftSec = 0;
+    const elapsedMs = Math.max(0, Date.now() - this.startedAt);
 
+    for (const { pf } of this.seats.values()) {
+      if (!pf) continue;
+      try { pf.markToMarket(elapsedMs); }
+      catch (err) { this.log.warn('结算资产采样失败', err && err.message); }
+    }
     const rows = this._rankRows();
     rows.forEach((row, i) => { row.rank = i + 1; });
 
@@ -1017,7 +1022,7 @@ class Room extends EventEmitter {
       };
     }
 
-    const result = { matchId: this.matchId, reason, rank, tierChanges };
+    const result = { matchId: this.matchId, reason, elapsedMs, rank, tierChanges };
     this.result = { result, teams };
     this.emit('changed', this);
     this.broadcast({ t: 'game:over', result, teams });
@@ -1104,7 +1109,6 @@ class Room extends EventEmitter {
       hostId: this.hostId,
       status: this.status,
       countdown: this.status === COUNTDOWN ? this.countdown : 0,
-      durationSec: this.durationSec,
       startCash: this.startCash,
       fillBots: !!this.fillBots,
       matchId: this.matchId || null,
@@ -1122,7 +1126,6 @@ class Room extends EventEmitter {
       maxPlayers: this.maxPlayers,
       playerCount: this.seats.size,
       status: this.status,
-      durationSec: this.durationSec,
       startCash: this.startCash,
       hostNick: this.hostNick(),
     };

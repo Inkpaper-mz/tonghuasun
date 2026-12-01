@@ -1,11 +1,11 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · 服务端配置（唯一参数中心）
+   同花损 · 服务端配置（唯一参数中心）
    注意：修改本文件不需要改动其它模块。
    ═══════════════════════════════════════════════════════════════ */
 
 const path = require('path');
 
-const SERVER_NAME = '同花亏';
+const SERVER_NAME = '同花损';
 const VERSION = '1.0.0';
 
 /* ───────── 网络 ───────── */
@@ -30,13 +30,6 @@ const OPEN_AUCTION_TICKS = 5;      // 开盘集合竞价（简化：前 5 个 ti
 const HISTORY_DAYS = 120;          // 开局预生成的历史日 K 根数
 
 /* ───────── 对局 ───────── */
-/* 一局时长：按新节奏（10 分钟一个交易日 + 1 分钟午休）重新标定，
-   保证每档都至少跨过一个交易日，否则 T+1 会让买入的股票永远卖不掉 */
-const DURATIONS = [
-  { sec: 900, name: '标准 15 分钟（约 1.5 个交易日）' },
-  { sec: 1800, name: '长线 30 分钟（约 2.7 个交易日）' },
-  { sec: 2700, name: '马拉松 45 分钟（约 4 个交易日）' },
-];
 const START_CASH_OPTIONS = [100000, 1000000, 5000000];
 const MAX_PLAYERS = 30;          // 单个房间人数硬上限
 const QUICK_MATCH_FILL = 8;      // 快速匹配/AI 补齐的目标人数（避免一局塞 30 个 AI）
@@ -47,7 +40,6 @@ const MODES = [
   { id: 'team', name: '红蓝团战', maxPlayers: MAX_PLAYERS, minPlayers: 4 },
 ];
 const DEFAULT_START_CASH = 1000000;
-const DEFAULT_DURATION_SEC = 900;
 const COUNTDOWN_SEC = 3;
 const QUICK_MATCH_WAIT_MS = 5000;   // 快速匹配等待真人，超时用 AI 补齐
 const RECONNECT_GRACE_MS = 90000;   // 掉线保留席位时长
@@ -226,9 +218,9 @@ module.exports = {
   SERVER_NAME, VERSION,
   PORT, HOST, DATA_FILE, CLIENT_DIR, ADMIN_KEY,
   TICK_MS, SECONDS_PER_VIRTUAL_MINUTE, VIRTUAL_MINUTE_TICKS, VIRTUAL_DAY_TICKS, BREAK_SEC, OPEN_AUCTION_TICKS, HISTORY_DAYS,
-  DURATIONS, START_CASH_OPTIONS, MODES,
+  START_CASH_OPTIONS, MODES,
   MAX_PLAYERS, QUICK_MATCH_FILL, PLAYER_COUNT_OPTIONS,
-  DEFAULT_START_CASH, DEFAULT_DURATION_SEC,
+  DEFAULT_START_CASH,
   COUNTDOWN_SEC, QUICK_MATCH_WAIT_MS, RECONNECT_GRACE_MS, ACCOUNT_PUSH_EVERY,
   LOT_SIZE, LIMIT_PCT, LIMIT_PCT_20, FEE,
   MAX_ORDERS_PER_PLAYER, MAX_TRADES_KEEP, IMPACT_K,

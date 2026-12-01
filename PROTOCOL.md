@@ -1,4 +1,4 @@
-# 同花亏 (TongHuaKui) 通信协议 v1.0
+# 同花损 (TongHuaSun) 通信协议 v1.0
 
 > 本文件是**客户端与服务端之间唯一的接口契约**。任何一方改动字段都必须同步修改本文件。
 > 传输层：WebSocket（RFC6455，文本帧，JSON UTF-8）。路径固定为 `/ws`。
@@ -41,9 +41,9 @@
 |---|---|---|
 | `login` | `nick`(string 1-12 字) `token`(string?) `avatar`(int 0-11?) | 首次登录或断线重连（带 token 恢复身份） |
 | `lobby:list` | — | 请求房间列表 |
-| `room:create` | `name?`(string) `mode`('1v1'\|'ffa'\|'team') `maxPlayers`(2-30) `durationSec`(300\|900\|1800) `startCash`(100000\|1000000\|5000000) `fillBots`(bool) | 创建房间并自动进入 |
+| `room:create` | `name?`(string) `mode`('1v1'\|'ffa'\|'team') `maxPlayers`(2-30) `startCash`(100000\|1000000\|5000000) `fillBots`(bool) | 创建房间并自动进入 |
 | `room:join` | `roomId`(string) | 加入指定房间 |
-| `room:quick` | `mode` `durationSec?` `startCash?` | 快速匹配：满员即开局，等待 5s 用 AI 补齐 |
+| `room:quick` | `mode` `startCash?` | 快速匹配：满员即开局，等待 5s 用 AI 补齐 |
 | `room:leave` | — | 离开房间（对局中离开 = 认输弃赛） |
 | `room:ready` | `ready`(bool) | 准备/取消准备 |
 | `room:start` | — | 房主手动开局（人数 >= 2，或 `fillBots` 为真） |
@@ -61,7 +61,7 @@
 
 ```jsonc
 // 连接建立后服务端立即推送
-{"t":"welcome","server":"同花亏","version":"1.0.0","serverTime":1730000000000,"tickMs":1000,"online":3}
+{"t":"welcome","server":"同花损","version":"1.0.0","serverTime":1730000000000,"tickMs":1000,"online":3}
 
 // login 成功
 {"t":"login_ok","token":"...","serverTime":..., 
@@ -70,7 +70,6 @@
    "tickMs":1000,"virtualDayTicks":240,
    "modes":[{"id":"1v1","name":"1v1 单挑","maxPlayers":2},{"id":"ffa","name":"多人混战","maxPlayers":30},{"id":"team","name":"红蓝团战","maxPlayers":30}],
    "maxPlayers":30,"playerCountOptions":[2,4,6,8,12,16,20,24,30],
-   "durations":[{"sec":300,"name":"快打 5 分钟"},{"sec":900,"name":"标准 15 分钟"},{"sec":1800,"name":"长线 30 分钟"}],
    "startCashOptions":[100000,1000000,5000000],
    "fee":{"commissionRate":0.00025,"commissionMin":5,"stampTax":0.0005,"transferFee":0.00001},
    "lotSize":100,"limitPct":0.10,"limitPct20":0.20
@@ -85,23 +84,23 @@
 | 虚拟分钟推进 | **每 5 个 tick 推进 1 个虚拟分钟**（`SECONDS_PER_VIRTUAL_MINUTE = 5`，运维控制台可运行时改 1~60 秒） |
 | 虚拟交易日 | **120 虚拟分钟 = 上午盘 09:30–11:30**（`VIRTUAL_DAY_TICKS = 120`） |
 | 交易日间隔 | **午间休市 60 秒**（`BREAK_SEC`），期间行情冻结、挂单排队，之后进入下一交易日 |
-| 对局时长 | 15 / 30 / 45 分钟（`DURATIONS`） |
+| 对局结算 | 管理员结束对局或达到弃赛条件。开局广播 `startedAt`，结算返回实际用时 `elapsedMs`。 |
 
 > ⚠️ `tick.seq` 是**房间心跳序号**（每个 tick 严格 +1）；行情自身的分钟序号在 `marketSeq` 字段里（每 5 个 tick 才 +1）。
 
 **午间休市报文**（休市期间每秒广播一次；恢复开盘/被暂停时各发一次）：
 
 ```jsonc
-{"t":"break","active":true,"leftSec":42,"totalSec":60,"dayIndex":1,"vclock":"11:30","nextOpen":"09:30","endsAt":...}
+{"t":"break","active":true,"leftSec":42,"totalSec":60,"dayIndex":1,"vclock":"11:30","nextOpen":"09:30"}
 {"t":"break","over":true,"dayIndex":1,"vclock":"09:30"}                    // 新交易日开盘
-{"t":"break","paused":true,"leftSec":0,"totalSec":0,"dayIndex":0,"vclock":"10:12","endsAt":...}  // 被控制台暂停
+{"t":"break","paused":true,"leftSec":0,"totalSec":0,"dayIndex":0,"vclock":"10:12"}  // 被控制台暂停
 ```
 
 ### 2.2 大厅与房间
 
 ```jsonc
 {"t":"lobby:rooms","rooms":[{"id":"r_ab12","name":"韭菜甲的房","mode":"ffa","maxPlayers":4,
-  "playerCount":2,"status":"waiting","durationSec":900,"startCash":1000000,"hostNick":"韭菜甲"}]}
+  "playerCount":2,"status":"waiting","startCash":1000000,"hostNick":"韭菜甲"}]}
 
 {"t":"room:joined","room":{...}, "you":{"id":"p_xxx"}}
 {"t":"room:left","roomId":"r_ab12"}
@@ -111,7 +110,7 @@
   "id":"r_ab12","name":"韭菜甲的房","mode":"ffa","maxPlayers":4,"hostId":"p_xxx",
   "status":"waiting"|"countdown"|"playing"|"finished",
   "countdown":3,                       // status=countdown 时有效
-  "durationSec":900,"startCash":1000000,"fillBots":true,
+  "startCash":1000000,"fillBots":true,
   "matchId":null,
   "teams":null,                        // mode=team 时 {p_xxx:"red", ...}
   "players":[{"id":"p_xxx","nick":"韭菜甲","avatar":3,"ready":true,"isBot":false,
@@ -125,7 +124,7 @@
 
 ```jsonc
 {"t":"game:start","match":{
-   "id":"m_xyz","mode":"ffa","durationSec":900,"startedAt":...,"endsAt":...,
+   "id":"m_xyz","mode":"ffa","startedAt":...,
    "startCash":1000000,"tickMs":1000,"virtualDayTicks":240,
    "sectors":["白酒","半导体"]},
  "stocks":[{"id":"600519","name":"贵州毛台","sector":"白酒","market":"cn","prevClose":1680.00,
@@ -195,7 +194,7 @@ K 线（`kline:get` 回复，或开局后服务端主动推送一次 `1d`）：
 |---|---|---|
 | `admin:auth` | `key` | 鉴权并返回事件目录 + 实时快照 |
 | `admin:event` | `key` `eventId` `stockId?` `sector?` `strength?`(0.1~1.5) `ticks?` | 投放事件（政府补贴/央行加息/国家队救市/停牌…共 23 种） |
-| `admin:control` | `key` `action` `secondsPerMinute?` `seconds?` `roomId?` | 运行时控制：`pause` `resume` `speed` `break` `endbreak` `nextday` |
+| `admin:control` | `key` `action` `secondsPerMinute?` `seconds?` `roomId?` | 运行时控制：`pause` `resume` `speed` `break` `endbreak` `nextday` `end`（结束并结算指定房间，省略 `roomId` 时结算全部进行中的对局） |
 | `admin:state` | `key` | 只拉实时快照（控制台轮询用） |
 
 `admin:event` / `admin:control` 的回复 = 操作结果 + **完整快照**：
@@ -205,7 +204,7 @@ K 线（`kline:get` 回复，或开局后服务端主动推送一次 `1d`）：
  "results":[{"roomId":"r_1rr06","ok":true,"action":"pause","paused":true}],
  "catalog":[...23 项...],
  "rooms":[{"id":"r_1rr06","mode":"ffa","status":"playing","players":2,"maxPlayers":2,
-           "endsInSec":820,"vclock":"10:32","paused":false,
+           "elapsedSec":80,"vclock":"10:32","paused":false,
            "secondsPerMinute":5,"minuteTicks":5,"breakLeftSec":0,"dayIndex":0}],
  "indices":[{"c":"THKZ","n":"同花综指","v":1203.2,"pct":0.0031}],
  "movers":{"up":[...8 条...],"down":[...8 条...]},
@@ -259,7 +258,7 @@ K 线（`kline:get` 回复，或开局后服务端主动推送一次 `1d`）：
 ### 2.6 排行 / 资讯 / 结算
 
 ```jsonc
-{"t":"rank","endsAt":...,"vclock":"10:32","list":[
+{"t":"rank","vclock":"10:32","list":[
   {"id":"p_xxx","nick":"韭菜甲","avatar":3,"assets":1120000,"returnPct":0.12,
    "isBot":false,"isMe":true,"tier":"黄金","team":"red","todayPnl":20000}]}
 
@@ -268,7 +267,7 @@ K 线（`kline:get` 回复，或开局后服务端主动推送一次 `1d`）：
   "predict":"利多"|"利空"|"中性"}}
 
 {"t":"game:over","result":{
-  "matchId":"m_xyz","reason":"timeup"|"forfeit"|"host_end",
+  "matchId":"m_xyz","reason":"admin_end"|"forfeit","elapsedMs":82000,
   "rank":[{"id":"p_xxx","nick":"韭菜甲","avatar":3,"isBot":false,"assets":1120000,
            "returnPct":0.12,"maxDrawdown":-0.043,"tradeCount":17,"feeTotal":820.5,
            "equity":[[0,1000000],[10000,1005000],...],"tier":"黄金","eloDelta":18}],

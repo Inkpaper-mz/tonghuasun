@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title 同花亏 - 安装开机自启（任务计划程序）
+title 同花损 - 安装开机自启（任务计划程序）
 cd /d "%~dp0.."
 set "ROOT=%CD%"
 

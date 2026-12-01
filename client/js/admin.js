@@ -1,12 +1,12 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   同花亏 · client/js/admin.js —— 运维控制台（OPS Console）
+   同花损 · client/js/admin.js —— 运维控制台（OPS Console）
 
    作用：给运营一个人工干预界面 —— 选股票 → 投放事件（政府补贴 / 监管处罚 /
          临时停牌 / 央行加息 / 国家队救市……），并实时盯盘。
 
    设计约定
    ─ 纯原生 ES module，零依赖（不 import 游戏本体模块，避免与并行改动耦合）
-   ─ 只消费服务端已实现的三种报文：admin:auth / admin:event / admin:state
+   ─ 控制台报文：admin:auth / admin:event / admin:control / admin:state
    ─ 所有外部数据一律经 textContent 写入 DOM；全程不使用 innerHTML
    ─ 断线指数退避重连（1→8s），重连后用 localStorage 里的密钥自动重新鉴权
    ─ 每 2.5s 轮询 admin:state；页面隐藏时暂停，重新可见立即刷一次
@@ -993,7 +993,7 @@ function renderRight() {
         if (r.paused) row.appendChild(el('span', 'adm-room-badge is-paused', '已暂停'));
         if (num(r.breakLeftSec) > 0) row.appendChild(el('span', 'adm-room-badge is-break', `休市 ${num(r.breakLeftSec)}s`));
         const meta = el('span', 'adm-room-meta',
-          `剩 ${fmtDur(r.endsInSec)}${r.vclock ? ' · ' + r.vclock : ''} · 1分=${num(r.secondsPerMinute) || 5}s`
+          `已进行 ${fmtDur(r.elapsedSec)}${r.vclock ? ' · ' + r.vclock : ''} · 1分=${num(r.secondsPerMinute) || 5}s`
           + (num(r.dayIndex) > 0 ? ' · D' + (num(r.dayIndex) + 1) : ''));
         row.appendChild(meta);
         rl.appendChild(row);
@@ -1108,6 +1108,8 @@ function renderGameCtrl() {
   /* 下一交易日 */
   const nb = $('#btnNextDay');
   if (nb) nb.disabled = disabled;
+  const end = $('#btnEndGame');
+  if (end) end.disabled = disabled;
   const di = $('#ctrlDay');
   if (di) di.textContent = cur ? `第 ${num(cur.dayIndex) + 1} 个虚拟交易日 · ${cur.vclock || ''}` : '';
 }
@@ -1124,9 +1126,10 @@ async function sendControl(action, fields, label) {
   if (S.ctrlBusy) { logAdd('warn', label || action, '—', '—', '上一条控制指令尚未返回'); return null; }
 
   const t = controlTargetLabel();
+  if (action === 'end' && !window.confirm(`确认结束「${t}」并立即结算？玩家会看到排名，战绩将保存。`)) return null;
   if (action === 'pause' || action === 'nextday') {
     const tip = action === 'pause'
-      ? `确认暂停「${t}」？\n\n暂停后行情与倒计时都会冻结，直到你点「继续」。`
+      ? `确认暂停「${t}」？\n\n暂停后行情与撮合都会冻结，直到你点「继续」。`
       : `确认让「${t}」立刻跳到下一个交易日？\n\n当前交易日的持仓盈亏会立即结转，玩家会看到跳空缺口。`;
     if (!window.confirm(tip)) { logAdd('warn', label || action, t, '—', '已取消'); return null; }
   }
@@ -1271,7 +1274,7 @@ function bind() {
     lt.textContent = S.logCollapsed ? '展开' : '折叠';
   });
 
-  /* ── 对局控制（暂停 / 调速 / 休市 / 跳日）── */
+  /* ── 对局控制（暂停 / 调速 / 休市 / 跳日 / 结算）── */
   const ctrlRoomSel = $('#ctrlRoom');
   if (ctrlRoomSel) ctrlRoomSel.addEventListener('change', () => { S.ctrlRoom = ctrlRoomSel.value; renderGameCtrl(); });
   const btnPause = $('#btnPause');
@@ -1298,6 +1301,9 @@ function bind() {
   if (btnEndBreak) btnEndBreak.addEventListener('click', () => { void sendControl('endbreak', {}, '结束休市'); });
   const btnNextDay = $('#btnNextDay');
   if (btnNextDay) btnNextDay.addEventListener('click', () => { void sendControl('nextday', {}, '跳到下一交易日'); });
+
+  const btnEndGame = $('#btnEndGame');
+  if (btnEndGame) btnEndGame.addEventListener('click', () => { void sendControl('end', {}, '结束并结算'); });
 
   window.addEventListener('beforeunload', () => { S.userClosed = true; });
 }

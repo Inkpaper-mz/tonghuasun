@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════
-   同花亏 · mock.js —— 前端假服务端 MockNet
+   同花损 · mock.js —— 前端假服务端 MockNet
    ───────────────────────────────────────────────────────────────────────────
    真实服务端还没写，本文件在浏览器里扮演「完全遵守 PROTOCOL.md v1.0」的服务端：
    行情引擎 / 撮合引擎 / 账户 / 排行 / 新闻 / 房间 / 结算 全部本地实现。
@@ -16,7 +16,7 @@ import { touch } from './store.js';
 
 /* ═══════════════ 0. 常量（与 PROTOCOL.md / config 对齐） ═══════════════ */
 
-const SERVER = '同花亏';
+const SERVER = '同花损';
 const VERSION = '1.0.0';
 const BASE_TICK_MS = 1000;
 /* ── 时间节奏（与 server/src/config.js 对齐）──
@@ -44,12 +44,6 @@ const MODES = [
   { id: '1v1', name: '1v1 单挑', maxPlayers: 2 },
   { id: 'ffa', name: '多人混战', maxPlayers: 30 },
   { id: 'team', name: '红蓝团战', maxPlayers: 30 },
-];
-
-const DURATIONS = [
-  { sec: 900, name: '标准 15 分钟（约 1.5 个交易日）' },
-  { sec: 1800, name: '长线 30 分钟（约 2.7 个交易日）' },
-  { sec: 2700, name: '马拉松 45 分钟（约 4 个交易日）' },
 ];
 
 const START_CASH_OPTIONS = [100000, 1000000, 5000000];
@@ -295,7 +289,6 @@ export class MockNet extends EventTarget {
     this.room = null;
     this.rooms = new Map();
     this.bots = [];
-    this.endsAt = 0;
     this.breakUntil = 0;                   // 午间休市结束时间戳（0 = 不在休市）
     this.breakLeftSec = 0;                 // 休市剩余秒数（每秒广播一次）
 
@@ -657,7 +650,6 @@ export class MockNet extends EventTarget {
       dayIndex: this.dayIndex,
       vclock: this._vclock(),
       nextOpen: '09:30',
-      endsAt: this.endsAt,
     });
   }
 
@@ -862,7 +854,6 @@ export class MockNet extends EventTarget {
 
   _tick() {
     if (!this.match) return;
-    if (Date.now() >= this.endsAt) { this.endMatch('timeup'); return; }
     this.seq++;
 
     /* ── 午间休市：行情冻结（不推进虚拟分钟），每秒广播一次带倒计时的 break 报文；
@@ -1316,7 +1307,7 @@ export class MockNet extends EventTarget {
     const list = this._rankList();
     this.state.rank = list;
     this.emit('rank', {
-      t: 'rank', endsAt: this.endsAt, vclock: this._vclock(), list,
+      t: 'rank', vclock: this._vclock(), list,
     });
     this._touch();
   }
@@ -1403,7 +1394,6 @@ export class MockNet extends EventTarget {
         mode, maxPlayers,
         playerCount: 1 + Math.floor(this.rnd() * (maxPlayers - 1)),
         status: 'waiting',
-        durationSec: DURATIONS[Math.floor(this.rnd() * DURATIONS.length)].sec,
         startCash: START_CASH_OPTIONS[Math.floor(this.rnd() * START_CASH_OPTIONS.length)],
         hostNick: BOT_NAMES[i % BOT_NAMES.length],
         players: [],
@@ -1434,7 +1424,7 @@ export class MockNet extends EventTarget {
       id: r.id, name: r.name, mode: r.mode, maxPlayers: r.maxPlayers,
       hostId: r.hostId || (r.players.find((p) => p.isHost) || {}).id || null,
       status: r.status, countdown: r.countdown || 0,
-      durationSec: r.durationSec, startCash: r.startCash, fillBots: !!r.fillBots,
+      startCash: r.startCash, fillBots: !!r.fillBots,
       matchId: r.matchId || null, teams: r.teams || null,
       players: r.players.map((p) => ({
         id: p.id, nick: p.nick, avatar: p.avatar, ready: !!p.ready,
@@ -1446,7 +1436,7 @@ export class MockNet extends EventTarget {
   _lobbyRoomRow(r) {
     return {
       id: r.id, name: r.name, mode: r.mode, maxPlayers: r.maxPlayers,
-      playerCount: r.players.length, status: r.status, durationSec: r.durationSec,
+      playerCount: r.players.length, status: r.status,
       startCash: r.startCash, hostNick: (r.players.find((p) => p.isHost) || {}).nick || r.hostNick || '—',
     };
   }
@@ -1466,12 +1456,11 @@ export class MockNet extends EventTarget {
   _roomCreate(f) {
     const mode = MODES.some((m) => m.id === f.mode) ? f.mode : 'ffa';
     const maxPlayers = clamp(Math.floor(Number(f.maxPlayers) || (mode === '1v1' ? 2 : 8)), 2, 30);
-    const durationSec = DURATIONS.some((d) => d.sec === Number(f.durationSec)) ? Number(f.durationSec) : 900;
     const startCash = START_CASH_OPTIONS.includes(Number(f.startCash)) ? Number(f.startCash) : 1000000;
     const r = {
       id: 'r_' + Math.floor(this.rnd() * 0xffff).toString(36).padStart(4, '0'),
       name: f.name || `${this.player.nick}的房`,
-      mode, maxPlayers, durationSec, startCash,
+      mode, maxPlayers, startCash,
       fillBots: f.fillBots !== false,
       status: 'waiting', countdown: 0, hostId: this.player.id,
       players: [], teams: null, matchId: null,
@@ -1520,7 +1509,6 @@ export class MockNet extends EventTarget {
       name: '快速匹配',
       mode,
       maxPlayers: mode === '1v1' ? 2 : 8,
-      durationSec: f.durationSec || 900,
       startCash: f.startCash || 1000000,
       fillBots: true,
     });
@@ -1867,7 +1855,7 @@ export class MockNet extends EventTarget {
     const boot = this.bootView;
     if (this.wantAuto) {
       this.countdownMs = 220;
-      this._later(() => this._onRoomQuick({ mode: this.params.mode || 'ffa', durationSec: Number(this.params.durationSec || this.params.duration) || 900, startCash: Number(this.params.startCash || this.params.cash) || 1000000 }), 20);
+      this._later(() => this._onRoomQuick({ mode: this.params.mode || 'ffa', startCash: Number(this.params.startCash || this.params.cash) || 1000000 }), 20);
     } else if (boot === 'trade') {
       this._startMatchNow('ffa');
     } else if (boot === 'result') {
@@ -1889,7 +1877,6 @@ export class MockNet extends EventTarget {
       modes: MODES.map((m) => ({ id: m.id, name: m.name, maxPlayers: m.maxPlayers })),
       maxPlayers: 30,
       playerCountOptions: [2, 4, 6, 8, 12, 16, 20, 24, 30],
-      durations: DURATIONS.map((d) => ({ sec: d.sec, name: d.name })),
       startCashOptions: START_CASH_OPTIONS.slice(),
       fee: { ...FEE },
       lotSize: LOT_SIZE,
@@ -1902,7 +1889,6 @@ export class MockNet extends EventTarget {
   _startMatchNow(mode) {
     const r = this._roomCreate({
       name: '演示对局', mode, maxPlayers: mode === '1v1' ? 2 : 6,
-      durationSec: Number(this.params.durationSec || this.params.duration) || 900,
       startCash: Number(this.params.startCash || this.params.cash) || 1000000,
       fillBots: true,
     });
@@ -1925,8 +1911,7 @@ export class MockNet extends EventTarget {
     const mode = r.mode || 'ffa';
     const match = {
       id: 'm_' + Math.floor(this.rnd() * 0xfffff).toString(36),
-      mode, durationSec: r.durationSec, startedAt: now,
-      endsAt: now + r.durationSec * 1000,
+      mode, startedAt: now,
       startCash, tickMs: this.tickMs, virtualDayTicks: VIRTUAL_DAY_TICKS,
       sectors: this.sectors.slice(),
     };
@@ -1945,7 +1930,6 @@ export class MockNet extends EventTarget {
     this._resetSession(startCash);
     this.seq = 0;
     this.match = match;
-    this.endsAt = match.endsAt;
     this.playing = true;
     this.breakUntil = 0;              // 上一局若在午间休市里结束，别把休市带给新一局
     this.breakLeftSec = 0;
@@ -2040,9 +2024,10 @@ export class MockNet extends EventTarget {
     if (this._interval) { clearInterval(this._interval); this._interval = null; }
 
     const match = this.match;
+    const elapsedMs = this._synthT ?? Math.max(0, Date.now() - match.startedAt);
     const t = this._computeAssets();
     const eq = this._padEquity(
-      this.acct.equity.concat([[Date.now() - match.startedAt, t.totalAssets]]).filter((x, i, arr) => i === 0 || x[0] > arr[i - 1][0]),
+      this.acct.equity.concat([[elapsedMs, t.totalAssets]]).filter((x, i, arr) => i === 0 || x[0] > arr[i - 1][0]),
       60
     );
     const meRow = {
@@ -2053,7 +2038,7 @@ export class MockNet extends EventTarget {
       equity: eq, tier: this.player.tier, eloDelta: 0,
     };
     const botRows = this.bots.map((b) => {
-      const beq = this._padEquity(b.equity.concat([[Date.now() - match.startedAt, round2(b.assets)]]), 60);
+      const beq = this._padEquity(b.equity.concat([[elapsedMs, round2(b.assets)]]), 60);
       return {
         id: b.id, nick: b.nick, avatar: b.avatar, isBot: true,
         assets: round2(b.assets), returnPct: round4((b.assets - match.startCash) / match.startCash),
@@ -2099,7 +2084,7 @@ export class MockNet extends EventTarget {
       };
     }
 
-    const result = { matchId: match.id, reason, rank: list, tierChanges };
+    const result = { matchId: match.id, reason, elapsedMs, rank: list, tierChanges };
     if (this.room) { this.room.status = 'finished'; this._broadcastRoom(this.room); }
     this.playing = false;
     this.emit('game:over', { t: 'game:over', result, teams });
@@ -2169,15 +2154,15 @@ export class MockNet extends EventTarget {
     this._quiet = true;
     this._startMatchNow(this.params.mode || 'ffa');
     const ticks = 150;
-    const durMs = (this.match ? this.match.durationSec : 900) * 1000;
+    const durMs = 15 * 60 * 1000;
     for (let i = 0; i < ticks; i++) {
       this._synthT = Math.round(((i + 1) / ticks) * durMs);   // 合成时钟：曲线铺满整局
       this._tick();
       if (i % 17 === 0) this._demoTrade();
     }
-    this._synthT = undefined;
     this._quiet = false;
-    this.endMatch('timeup');
+    this.endMatch();
+    this._synthT = undefined;
   }
 
   _demoTrade() {

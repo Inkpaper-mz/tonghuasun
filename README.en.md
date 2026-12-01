@@ -1,4 +1,4 @@
-# TongHuaKui (同花亏)
+# TongHuaSun (同花损)
 
 <p>
   <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
@@ -16,10 +16,10 @@
 * 📈 **Market** — **61 fictional stocks** = 51 A-shares (including 30 "club-concept" stocks and the meme stock "*Wolong Shangshe*") + 10 Nasdaq stocks; 24 sectors move together, with price limits (A-shares ±10% / ±20%, US ±30%), 5-level depth, tick-by-tick trades, intraday chart, candlesticks + MA/MACD.
 * 🌐 **Four indices** — THK Composite (51 A-shares) / THK Component / **Nasdaq Composite** / **Nasdaq-100**, scrolling live in the status bar.
 * 🕐 **Pacing** — 1 virtual minute = 5 real seconds; one virtual trading day = the morning session 09:30–11:30 (120 virtual minutes, ~10 real minutes), with a **60-second lunch break** between days (prices frozen, orders queue up). Speed is adjustable live from the ops console.
-* 🎛️ **Ops console** (`/admin.html`) — a GUI to **pick a stock → drop an event on it** (government subsidy / regulatory penalty / major-shareholder sell-down / trading halt / earnings blow-up …), plus market-wide events (central-bank hike/cut, national-team rescue, black swan) and **runtime controls** (pause/resume, speed, force lunch break, skip to the next trading day).
+* 🎛️ **Ops console** (`/admin.html`) — a GUI to **pick a stock → drop an event on it** (government subsidy / regulatory penalty / major-shareholder sell-down / trading halt / earnings blow-up …), plus market-wide events (central-bank hike/cut, national-team rescue, black swan) and **runtime controls** (pause/resume, speed, force lunch break, skip to the next trading day, end and settle matches).
 * 🤖 **AI investment advisor** (in the spirit of Tonghuashun's "AI Diagnosis"): 0–100 score + 5-tier rating + six sub-scores (valuation / trend / momentum / volume / order book / risk) + rationale + risk warnings + position advice + a one-click order-fill range with stop-loss and take-profit; plus a market-wide AI view (mood, advancers/decliners, leading sectors, AI watchlist). **Scores are computed server-side from the "intrinsic value", so the client cannot forge them.**
 * ⚖️ **External counterweights** — every stock has an intrinsic value that players cannot move; the further the price deviates, the harder it is pulled back. Over-pumping attracts contrarian institutional flow (rebalancing, block sells), which drags the price back to a sane range.
-* 🎮 **Gameplay** — up to **30 players per room**, identical starting capital, **highest total assets at the end wins**; three modes (1v1 duel, free-for-all, red-vs-blue team battle) with an ELO ladder.
+* 🎮 **Gameplay** — up to **30 players per room**, identical starting capital, **highest total assets when an admin ends the match wins**; three modes (1v1 duel, free-for-all, red-vs-blue team battle) with an ELO ladder.
 * ⚔️ **Realistic trading rules** — T+1, price limits, commission / stamp duty / transfer fee, limit and market orders, partial fills, cancellation, **resting-order sweep when the market moves through it**, and large-order price impact.
 * 🌐 **Cross-platform** — identical behaviour on macOS / Windows / Linux; desktop launchers for Windows and macOS (chrome-less window, feels like a native app).
 * 📦 **Zero dependencies** — the server installs **no npm packages** (WebSocket and static file serving are hand-written), and the client needs no build step.
@@ -105,8 +105,8 @@ chmod +x tools/desktop-macos.command tools/start.sh
 ### macOS desktop app (.app, native window)
 
 ```bash
-bash tools/build-macos-app.sh          # output: dist/同花亏.app (~120 MB, embeds Node)
-open "dist/同花亏.app"                  # or just double-click it in Finder
+bash tools/build-macos-app.sh          # output: dist/同花损.app (~120 MB, embeds Node)
+open "dist/同花损.app"                  # or just double-click it in Finder
 ```
 
 * Opens a native window with **WKWebView** (no Chrome / Electron / npm packages)
@@ -114,7 +114,7 @@ open "dist/同花亏.app"                  # or just double-click it in Finder
 * On launch it starts its own server (port 8899) and reaps the child process on quit
 * If something is already listening on 8899, it attaches to it instead of conflicting
 * Data lives in `~/Library/Application Support/TongHuaKui/`, logs in `~/Library/Logs/TongHuaKui/server.log`
-* If Gatekeeper blocks it the first time: right-click → Open, or `xattr -dr com.apple.quarantine "dist/同花亏.app"`
+* If Gatekeeper blocks it the first time: right-click → Open, or `xattr -dr com.apple.quarantine "dist/同花损.app"`
 * To open only the client while a server already runs: menu "显示 → 重新启动服务端"
 
 > To drop the embedded Node: `BUNDLE_NODE=0 bash tools/build-macos-app.sh`

@@ -1,4 +1,4 @@
-# 同花亏 · Linux 部署手册（域名 `your-domain.com`）
+# 同花损 · Linux 部署手册（域名 `your-domain.com`）
 
 > 目标：把 `dist/tonghuakui-server-1.0.0.tar.gz` 部署到一台公网 Linux 服务器，
 > 通过 **https://your-domain.com** 让任何人打开就能玩（WebSocket 自动走 `wss://`）。
@@ -10,7 +10,7 @@
 ## 0. 部署总览
 
 ```
-玩家浏览器 ──https/wss──▶ nginx (443) ──http/ws──▶ 同花亏 node 服务端 (127.0.0.1:8899)
+玩家浏览器 ──https/wss──▶ nginx (443) ──http/ws──▶ 同花损 node 服务端 (127.0.0.1:8899)
    your-domain.com         证书/反代                只监听本机，不暴露公网
 ```
 
@@ -80,7 +80,7 @@ sudo -u thk bash -lc 'cd /opt/tonghuakui && THK_HOST=127.0.0.1 THK_PORT=8899 ./d
 看到类似输出即成功：
 
 ```
-== 同花亏服务端 ==
+== 同花损服务端 ==
   监听      : 127.0.0.1:8899
   运控控制台 : 密钥已写入 /opt/tonghuakui/data/admin-key.txt
   运维控制台 : http://127.0.0.1:8899/admin.html

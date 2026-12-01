@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · server.js —— 进程入口
+   同花损 · server.js —— 进程入口
    ─ HTTP 静态托管（client/）+ WebSocket（/ws）+ 大厅/房间
    ─ CLI/环境变量：--port / --host / --open / --tick
    ─ 优雅退出：SIGINT / SIGTERM → 停房间 → store.close() → 关 ws → 退出
@@ -24,7 +24,7 @@ const Net = require('./src/net');
 const log = util.createLogger('server');
 
 const USAGE = `
-同花亏 TongHuaKui 服务端
+同花损 TongHuaSun 服务端
 
 用法： node server/server.js [选项]
 

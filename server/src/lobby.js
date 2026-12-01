@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · lobby.js —— 大厅 / 房间管理 / 匹配 / 断线重连 / 持久化接入
+   同花损 · lobby.js —— 大厅 / 房间管理 / 匹配 / 断线重连 / 持久化接入
    （DESIGN.md §3.11）
    ═══════════════════════════════════════════════════════════════ */
 'use strict';
@@ -216,7 +216,7 @@ class Lobby extends EventEmitter {
 
   /**
    * @param {object} player
-   * @param {{mode?:string, maxPlayers?:number, durationSec?:number, startCash?:number,
+   * @param {{mode?:string, maxPlayers?:number, startCash?:number,
    *          fillBots?:boolean, name?:string, quick?:boolean, reqId?:string}} opts
    */
   createRoom(player, opts = {}) {
@@ -230,7 +230,6 @@ class Lobby extends EventEmitter {
       name: String(opts.name || '').trim() || `${player.nick}的房`,
       mode: mode.id,
       maxPlayers,
-      durationSec: this._durationOf(opts.durationSec),
       startCash: this._cashOf(opts.startCash),
       fillBots: opts.fillBots !== false,
       fillTo: Math.max(0, Math.round(Number(opts.fillTo) || 0)),
@@ -242,7 +241,7 @@ class Lobby extends EventEmitter {
     this._wireRoom(room);
     this.joinRoom(player, room.id, { reqId: opts.reqId });
     this.broadcastRooms();
-    this.log.info(`建房 ${room.id}（${room.mode} ${room.maxPlayers}人 ${room.durationSec}s ${room.startCash}元，房主 ${player.nick}）`);
+    this.log.info(`建房 ${room.id}（${room.mode} ${room.maxPlayers}人 ${room.startCash}元，房主 ${player.nick}）`);
     return room;
   }
 
@@ -251,12 +250,6 @@ class Lobby extends EventEmitter {
     const id = String(mode || 'ffa');
     return list.find(m => m.id === id) || list.find(m => m.id === 'ffa') ||
       { id: 'ffa', name: '多人混战', maxPlayers: Number(this.config.MAX_PLAYERS) || 30, minPlayers: 2 };
-  }
-
-  _durationOf(sec) {
-    const list = this.config.DURATIONS || [];
-    const n = Number(sec);
-    return list.some(d => d.sec === n) ? n : (this.config.DEFAULT_DURATION_SEC || 900);
   }
 
   _cashOf(cash) {
@@ -322,7 +315,6 @@ class Lobby extends EventEmitter {
         mode: mode.id,
         maxPlayers: wantMax,
         fillTo: wantMax,
-        durationSec: opts.durationSec,
         startCash: opts.startCash,
         fillBots: opts.fillBots !== false,
         quick: true,

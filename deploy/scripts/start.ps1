@@ -1,5 +1,5 @@
 # ═══════════════════════════════════════════════════════════════
-#  同花亏 · Windows PowerShell 启动脚本
+#  同花损 · Windows PowerShell 启动脚本
 #  用法： powershell -ExecutionPolicy Bypass -File scripts\start.ps1
 #         powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Background
 # ═══════════════════════════════════════════════════════════════
@@ -26,7 +26,7 @@ $env:THK_HOST = $BindHost
 $env:THK_PORT = "$Port"
 if (-not $env:THK_DATA) { $env:THK_DATA = Join-Path $Root "data\store.json" }
 
-Write-Host "== 同花亏服务端 ==" -ForegroundColor Cyan
+Write-Host "== 同花损服务端 ==" -ForegroundColor Cyan
 Write-Host "  node     : $node ($(& $node -v))"
 Write-Host "  监听     : $BindHost`:$Port"
 Write-Host "  数据文件 : $env:THK_DATA"

@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · views/result.js —— 对局结算页（含 Canvas 资产曲线对比图）
+   同花损 · views/result.js —— 对局结算页（含 Canvas 资产曲线对比图）
    接口（DESIGN.md §4.4）：renderResult(ctx) -> { destroy() }
    数据来源：state.result（main.js 存的是整条 game:over 报文）
    ═══════════════════════════════════════════════════════════════ */
@@ -56,7 +56,7 @@ export function renderResult(ctx) {
   }
 
   /* ───────── 绘制资产曲线 ───────── */
-  function drawEquity(canvas, list, match) {
+  function drawEquity(canvas, list) {
     const g = canvas.getContext && canvas.getContext('2d');
     if (!g) return;
     const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
@@ -129,9 +129,7 @@ export function renderResult(ctx) {
       g.fillText(fmtMoney(v), padL - 6, y);
     }
     /* X 轴 = 对局进度（0:00 → 整局时长），不是被四舍五入截断的秒数 */
-    const elapsedSec = Math.max(1, Math.round(tSpan / 1000));
-    const durSec = (match && Number(match.durationSec)) || 0;
-    const axisSec = (durSec && Math.abs(elapsedSec - durSec) <= Math.max(2, durSec * 0.02)) ? durSec : elapsedSec;
+    const axisSec = Math.max(1, Math.round(tSpan / 1000));
     for (let i = 0; i <= 4; i++) {
       const x = Math.round(padL + (pw * i) / 4) + 0.5;
       g.beginPath(); g.moveTo(x, padT); g.lineTo(x, padT + ph); g.stroke();
@@ -203,7 +201,7 @@ export function renderResult(ctx) {
       empty.appendChild(el('div', { text: '还没有对局结算数据' }));
       empty.appendChild(el('div', { class: 'dim', text: '先在大厅开一局，或点下面的按钮直接开始' }));
       const b = el('button', { class: 'btn btn-lg btn-primary', text: '⚡ 快速匹配一局' });
-      b.onclick = () => { ctx.net.send('room:quick', { mode: 'ffa', durationSec: 900, startCash: 1000000 }); ctx.go('lobby'); };
+      b.onclick = () => { ctx.net.send('room:quick', { mode: 'ffa', startCash: 1000000 }); ctx.go('lobby'); };
       empty.appendChild(b);
       wrap.appendChild(empty);
       return;
@@ -221,7 +219,12 @@ export function renderResult(ctx) {
     hdL.appendChild(el('div', { class: 'v-res-cup', text: championIsMe ? '🏆' : (MEDALS[myRank - 1] || '🎯') }));
     const hdTx = el('div', {});
     hdTx.appendChild(el('div', { class: 'v-res-title', text: championIsMe ? '恭喜夺冠！' : `本局第 ${myRank} 名` }));
-    hdTx.appendChild(el('div', { class: 'v-res-sub dim', text: `${(R.reason === 'timeup' ? '时间到，自动结算' : R.reason === 'forfeit' ? '有人弃赛' : '房主结束了对局')}　·　冠军：${champion.nick}（${fmtPct(champion.returnPct)}）` }));
+    const reasonText = {
+      admin_end: '管理员结束了对局',
+      forfeit: '有人弃赛',
+      timeup: '时间到，自动结算',
+    }[R.reason] || '对局已结束';
+    hdTx.appendChild(el('div', { class: 'v-res-sub dim', text: `${reasonText}　·　冠军：${champion.nick}（${fmtPct(champion.returnPct)}）` }));
     hdL.appendChild(hdTx);
     hd.appendChild(hdL);
 
@@ -233,7 +236,8 @@ export function renderResult(ctx) {
       return c;
     };
     hdR.appendChild(chip('对局模式', { '1v1': '1v1 单挑', ffa: '多人混战', team: '红蓝团战' }[match.mode || R.mode] || '多人混战'));
-    hdR.appendChild(chip('时长', ((match.durationSec || 900) / 60) + ' 分钟'));
+    const elapsedSec = R.elapsedMs != null ? R.elapsedMs / 1000 : match.durationSec;
+    if (Number.isFinite(elapsedSec)) hdR.appendChild(chip('实际用时', fmtClock(elapsedSec)));
     hdR.appendChild(chip('初始资金', fmtMoney(match.startCash || 1000000)));
     hd.appendChild(hdR);
     wrap.appendChild(hd);
@@ -348,7 +352,6 @@ export function renderResult(ctx) {
     bAgain.onclick = () => {
       ctx.net.send('room:quick', {
         mode: match.mode || 'ffa',
-        durationSec: match.durationSec || 900,
         startCash: match.startCash || 1000000,
       });
       ctx.toast('正在重新匹配…', 'info');
@@ -362,14 +365,14 @@ export function renderResult(ctx) {
     wrap.appendChild(ft);
 
     /* ── 画曲线（等布局完成） ── */
-    raf(() => { if (!destroyed) drawEquity(canvas, list, match); });
+    raf(() => { if (!destroyed) drawEquity(canvas, list); });
   }
 
   /* 窗口尺寸变化时重画 */
   const onResize = () => {
     const c = wrap.querySelector ? wrap.querySelector('canvas') : null;
     const { list } = readData();
-    if (c && list.length) drawEquity(c, list, S.match);
+    if (c && list.length) drawEquity(c, list);
   };
   if (typeof window !== 'undefined') window.addEventListener('resize', onResize);
 

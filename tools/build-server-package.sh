@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════
-# 同花亏 · 服务端打包脚本
+# 同花损 · 服务端打包脚本
 #   产出：dist/tonghuakui-server-<版本>.tar.gz（Linux/macOS）
 #         dist/tonghuakui-server-<版本>.zip    （Windows Server）
 #   用法： bash tools/build-server-package.sh
@@ -14,7 +14,7 @@ VERSION="$(node -e "process.stdout.write(require('./server/src/config').VERSION)
 NAME="tonghuakui-server-${VERSION}"
 STAGE="$ROOT/dist/.stage/$NAME"
 
-echo "== 打包同花亏服务端 v$VERSION =="
+echo "== 打包同花损服务端 v$VERSION =="
 
 # ── 1. 清理并搭建目录 ──
 rm -rf "$ROOT/dist/.stage"
@@ -49,7 +49,7 @@ EOF
 # ── 6. 版本与安装说明 ──
 echo "$VERSION" > "$STAGE/VERSION"
 cat > "$STAGE/INSTALL.txt" <<EOF
-同花亏 服务端 v$VERSION  —— 解压即用（零依赖，只需 Node.js 18+）
+同花损 服务端 v$VERSION  —— 解压即用（零依赖，只需 Node.js 18+）
 
 【没有装 Node？】把官方便携版 Node 解压到本目录下的 runtime/node/ 即可（Windows 用 node.exe 的 zip 版）
 【Windows Server】双击 deploy\\scripts\\start.bat

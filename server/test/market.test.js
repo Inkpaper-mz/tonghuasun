@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · market.js 确定性单元测试（不联网、不起服务端）
+   同花损 · market.js 确定性单元测试（不联网、不起服务端）
    用法： node server/test/market.test.js
    覆盖：股票池 / 历史 K 线 / 涨跌停不变量 / 五档结构 / 成交额与均价 /
         指数 / recordTrade / consumeLiquidity 上限 / 五档并档 / 只读无副作用
@@ -185,7 +185,7 @@ function newMarket() {
 }
 
 /* ───────── 输出 ───────── */
-console.log('\n\x1b[36m同花亏 · market.js 确定性单元测试\x1b[0m\n');
+console.log('\n\x1b[36m同花损 · market.js 确定性单元测试\x1b[0m\n');
 for (const [mark, label, extra] of results) {
   const color = mark === '✓' ? '\x1b[32m' : '\x1b[31m';
   console.log(`  ${color}${mark}\x1b[0m ${label}${extra ? '  \x1b[90m→ ' + extra + '\x1b[0m' : ''}`);

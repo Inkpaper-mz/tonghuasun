@@ -1,10 +1,10 @@
 # ═══════════════════════════════════════════════════════════════
-# 同花亏 · systemd 常驻服务
+# 同花损 · systemd 常驻服务
 #   安装：见 docs/DEPLOY-LINUX.md 第 5 步
 #   （把 /opt/tonghuakui 与 User 换成你的实际路径/账号）
 # ═══════════════════════════════════════════════════════════════
 [Unit]
-Description=TongHuaKui (同花亏) multiplayer stock game server
+Description=TongHuaSun (同花损) multiplayer stock game server
 Documentation=https://your-domain.com/
 After=network-online.target
 Wants=network-online.target

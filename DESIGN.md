@@ -1,4 +1,4 @@
-# 同花亏 (TongHuaKui) 设计规范 v1.0
+# 同花损 (TongHuaSun) 设计规范 v1.0
 
 > 「同样的行情，不同的亏损。」—— 一个模仿同花顺 UI 的多人联网股票交易商业模拟对战游戏。
 > 本文件冻结**目录结构、模块接口、UI 契约**。并行开发时不得擅自改动这里定义的跨模块接口；确需改动必须先改本文件。
@@ -90,7 +90,7 @@ const handled = await handler(req, res);   // 返回 false 表示未处理（404
 
 ### 3.3 `config.js`（已提供）
 
-导出：`SERVER_NAME, VERSION, PORT, HOST, TICK_MS, VIRTUAL_DAY_TICKS, DURATIONS, START_CASH_OPTIONS, MODES, FEE, LOT_SIZE, LIMIT_PCT, LIMIT_PCT_20, SECTORS, STOCKS, BOT_NAMES, MAX_CHAT_LEN, MAX_ORDERS_PER_PLAYER, HEARTBEAT_MS, DATA_FILE`。
+导出：`SERVER_NAME, VERSION, PORT, HOST, TICK_MS, VIRTUAL_DAY_TICKS, START_CASH_OPTIONS, MODES, FEE, LOT_SIZE, LIMIT_PCT, LIMIT_PCT_20, SECTORS, STOCKS, BOT_NAMES, MAX_CHAT_LEN, MAX_ORDERS_PER_PLAYER, HEARTBEAT_MS, DATA_FILE`。
 `STOCKS: [{ id, name, sector, prevClose, vol, drift, beta, floatShares, pe }]`，`vol/drift` 为每 tick 的对数收益率标准差/漂移。
 
 #### `server/src/advisor.js` —— AI 投资顾问（同花顺「AI 诊股」）
@@ -226,19 +226,19 @@ class BotBrain {
 
 ```js
 class Room extends EventEmitter {
-  constructor({ id, name, mode, maxPlayers, durationSec, startCash, fillBots, lobby, config });
+  constructor({ id, name, mode, maxPlayers, startCash, fillBots, lobby, config });
   // 玩家对象由 lobby 提供，结构见 3.11
   addPlayer(player); removePlayer(playerId);
   setReady(playerId, bool); setHost(playerId);
   canStart(); start();              // 开局：reset market/engine/portfolio/news → loop()
-  finish(reason);                   // 'timeup'|'forfeit'|'host_end'
+  finish(reason);                   // 'admin_end'|'forfeit'
   sendTo(playerId, msg); broadcast(msg, filterFn)
   toInfo();                         // room:update 报文的 room 字段
   isFull(); isEmpty(); status;      // 'waiting'|'countdown'|'playing'|'finished'
 }
 ```
 `loop()` 使用 `setInterval(TICK_MS)`（**必须用 `setTimeout` 链式 + 累计误差修正**，避免长时间漂移）。每 tick 顺序：
-`market.tick()` → `engine.onTick()` → 每个 `BotBrain.step()` → 每个 `portfolio.markToMarket()` → 每 tick 广播 `tick` → 每 3 tick 广播 `rank` → 每个玩家私发 `account`（成交/委托变化时立即发，否则每 3 tick 一次）→ 结束判定（`Date.now() >= endsAt`）。
+`market.tick()` → `engine.onTick()` → 每个 `BotBrain.step()` → 每个 `portfolio.markToMarket()` → 每 tick 广播 `tick` → 每 3 tick 广播 `rank` → 每个玩家私发 `account`（成交/委托变化时立即发，否则每 3 tick 一次）。管理员结束对局或达到弃赛条件时进入结算。
 结算产出 `game:over` 报文所需结构（含每人 `equity`、`maxDrawdown`、`tradeCount`、`feeTotal`、`eloDelta`、`tierChanges`）。
 
 ### 3.11 `lobby.js` / `net.js`
@@ -352,7 +352,7 @@ class NetClient extends EventTarget {
 
 ```
 ┌ 标题栏 32px ── 深蓝渐变 #1b4f8a→#123a68，白字 ──────────────────────────┐
-│ [同花亏]  系统 功能 报价 分析 交易 资讯 工具 帮助      🔍搜索    ─ □ ✕ │
+│ [同花损]  系统 功能 报价 分析 交易 资讯 工具 帮助      🔍搜索    ─ □ ✕ │
 ├ 工具栏 36px ── #eef1f4→#dfe5ea 渐变，1px 下边框，分组按钮 ─────────────┤
 │ [买入F1][卖出F2][撤单F3] │ [持仓F4][委托F5][成交F6] │ [分时][K线][排行] │
 ├ 标签栏 30px ── MDI 多标签：自选股 / 分时图 / K线图 / 交易 / 排行 / 资讯 ┤
@@ -397,8 +397,8 @@ class NetClient extends EventTarget {
 
 * 客户端是纯静态页面，两种系统界面完全一致（同一套 CSS 变量 + 相同字体回退链）。
 * 桌面应用体验：Chromium `--app=` 无地址栏窗口，**不需要 Electron、不需要任何 npm 包**。
-  * `tools/同花亏-Windows.bat`：探测 Edge/Chrome → 启动 `node server/server.js` → `msedge --app=http://127.0.0.1:8899`（找不到则退回默认浏览器）。
-  * `tools/同花亏-macOS.command`：双击运行，优先 `Google Chrome --app=`，退回 `open http://127.0.0.1:8899`。
+  * `tools/同花损-Windows.bat`：探测 Edge/Chrome → 启动 `node server/server.js` → `msedge --app=http://127.0.0.1:8899`（找不到则退回默认浏览器）。
+  * `tools/同花损-macOS.command`：双击运行，优先 `Google Chrome --app=`，退回 `open http://127.0.0.1:8899`。
   * 服务端 `--open` 参数自动开浏览器（win32 `cmd /c start`；darwin `open`；linux `xdg-open`）。
 * `server/server.js` 必须三平台零改动运行（路径全部 `path.join`，不写死 `/`，不依赖 shell 命令）。
 
@@ -423,7 +423,7 @@ MockNet 必须做到：
 2. 每 `tickMs`（1000ms）推一条符合协议的 `tick`：`idx` + `quotes`（含五档、`tr` 成交明细），价格做**随机游走 + 板块共振 + 偶尔新闻冲击**，让 UI 看起来在真实跳动。
 3. 维护 `account`（资金/持仓/委托/成交）并实现**本地假撮合**：收到 `order:place` 后先回 `order:ack`，能立即成交则改 `account` 并推 `account`，否则挂单并在后续 tick 逐步成交；`order:cancel` 同理。
 4. 推 `rank`（自己 + 5 个 AI 对手，收益率互相追赶）、`news`（每 20~40 秒一条）、`lobby:rooms`、`room:update`。
-5. 60 秒后（或点"结束对局"）推 `game:over`，含 `equity` 资产曲线。
+5. 在运维控制台点击「结束并结算」后推 `game:over`，含 `equity` 资产曲线。
 6. 预生成历史 K 线：`1d` 120 根、`1m`/`5m` 各若干，并随 tick 追加。
 7. 提供 `mock.forceTick()`、`mock.endMatch()`、`mock.setStock(id)` 等调试方法（挂在 `window.__mock`）。
 

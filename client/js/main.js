@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 · main.js —— 应用引导 / 路由 / 外壳行为 / 协议分发
+   同花损 · main.js —— 应用引导 / 路由 / 外壳行为 / 协议分发
    ═══════════════════════════════════════════════════════════════ */
 
 import { state, setState, patchUi, touch, stockList, activeStock } from './store.js';
@@ -320,7 +320,7 @@ function wire() {
        根本轮不到执行（这就是以前那个按钮点了没反应的原因）。 */
     if (state.ui.guestDemo) {
       patchUi({ guestDemo: false });
-      net.send('room:quick', { mode: 'ffa', durationSec: 900, startCash: 1000000, maxPlayers: 8, fillBots: true });
+      net.send('room:quick', { mode: 'ffa', startCash: 1000000, maxPlayers: 8, fillBots: true });
       toast.show('已为你开启 AI 演示对局，倒计时后开盘', 'info');
     }
     syncStatusBar();
@@ -909,8 +909,8 @@ async function handleCmd(cmd) {
       await infoBox('快捷键一览', keysHtml());
       break;
     case 'help:about':
-      await infoBox('关于同花亏', `<div style="text-align:center;padding:6px 0">
-        <div style="font-size:20px;font-weight:700;color:#e01f26">同花亏</div>
+      await infoBox('关于同花损', `<div style="text-align:center;padding:6px 0">
+        <div style="font-size:20px;font-weight:700;color:#e01f26">同花损</div>
         <div class="dim" style="margin:4px 0 10px">同样的行情，不同的亏损。</div>
         <div>商业模拟对战平台 <b>v1.0.0</b></div>
         <div class="dim" style="margin-top:6px">客户端：原生 ES Module + Canvas（无任何第三方库）</div>
@@ -1001,7 +1001,7 @@ function exportCsv(kind) {
   const csv = [head.join(',')].concat(rows.map(r => r.join(','))).join('\r\n');
   const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
-  const a = el('a', { href: url, download: '同花亏-' + name + '-' +
+  const a = el('a', { href: url, download: '同花损-' + name + '-' +
     new Date().toISOString().slice(0, 19).replace(/[:T]/g, '') + '.csv' });
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
@@ -1302,7 +1302,7 @@ async function boot() {
 
 function showLoading() {
   if ($('#loading')) return;
-  $('#app').appendChild(el('div', { id: 'loading', html: '<div class="spin"></div><div>同花亏 正在启动…</div>' }));
+  $('#app').appendChild(el('div', { id: 'loading', html: '<div class="spin"></div><div>同花损 正在启动…</div>' }));
 }
 function hideLoading() {
   const l = $('#loading');

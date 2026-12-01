@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════
-   同花亏 TongHuaKui · macOS 原生外壳
+   同花损 TongHuaSun · macOS 原生外壳
    ─ 用系统 WKWebView 开窗口（不依赖 Chrome / Electron）
    ─ 内嵌 Node 启动 server/server.js，就绪后自动载入界面
    ─ 退出时回收子进程；若 8899 已有实例则直接接入（多开不冲突）
@@ -10,7 +10,7 @@ import Cocoa
 import WebKit
 
 let APP_PORT = 8899
-let APP_TITLE = "同花亏 — 商业模拟对战平台"
+let APP_TITLE = "同花损 — 商业模拟对战平台"
 let APP_VERSION = "1.0.0"
 
 /* ───────── 路径工具 ───────── */
@@ -87,14 +87,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "关于 同花亏", action: #selector(showAbout), keyEquivalent: "")
+        appMenu.addItem(withTitle: "关于 同花损", action: #selector(showAbout), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "打开数据目录", action: #selector(openDataDir), keyEquivalent: "")
         appMenu.addItem(withTitle: "打开日志", action: #selector(openLog), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 同花亏", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "隐藏 同花损", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 同花亏", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 同花损", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let viewItem = NSMenuItem()
@@ -245,7 +245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         spinner.startAnimation(nil)
         overlay.addSubview(spinner)
 
-        statusLabel = NSTextField(labelWithString: "正在启动 同花亏 …")
+        statusLabel = NSTextField(labelWithString: "正在启动 同花损 …")
         statusLabel.font = NSFont.boldSystemFont(ofSize: 20)
         statusLabel.textColor = NSColor.white
         statusLabel.alignment = .center
@@ -281,7 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         loaded = false
         retryButton?.isHidden = true
         spinner?.startAnimation(nil)
-        statusLabel?.stringValue = "正在启动 同花亏 …"
+        statusLabel?.stringValue = "正在启动 同花损 …"
         detailLabel?.textColor = NSColor(calibratedWhite: 0.72, alpha: 1.0)
         detailLabel?.stringValue = "首次启动会拉起本地行情服务端，请稍候…"
 
@@ -508,10 +508,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
                 return
             }
             let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
-            let url = dir.appendingPathComponent("同花亏-界面截图.png")
+            let url = dir.appendingPathComponent("同花损-界面截图.png")
             do {
                 try png.write(to: url)
-                self?.toast("已保存到桌面：同花亏-界面截图.png")
+                self?.toast("已保存到桌面：同花损-界面截图.png")
             } catch {
                 self?.toast("保存失败：\(error.localizedDescription)")
             }
@@ -573,7 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
 
     @objc func showAbout() {
         let a = NSAlert()
-        a.messageText = "同花亏 TongHuaKui \(APP_VERSION)"
+        a.messageText = "同花损 TongHuaSun \(APP_VERSION)"
         a.informativeText = """
         同样的行情，不同的亏损。
 
