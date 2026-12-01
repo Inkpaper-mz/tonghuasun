@@ -15,6 +15,7 @@ const { NewsEngine } = require('./news');
 const Portfolio = require('./portfolio');
 const BotBrain = require('./bot');
 const eloApi = require('./elo');
+const { INTERVAL_MS: RISK_INTERVAL_MS, scanRoom } = require('./risk-monitor');
 
 const WAITING = 'waiting';
 const COUNTDOWN = 'countdown';
@@ -67,7 +68,7 @@ class Room extends EventEmitter {
     this.id = opts.id || util.uid('r');
     this.name = String(opts.name || '对战房间').slice(0, 24);
     this.mode = opts.mode || 'ffa';
-    const hardMax = Number(cfg.MAX_PLAYERS) > 0 ? Number(cfg.MAX_PLAYERS) : MAX_PLAYERS;
+    const hardMax = opts.lobby?.roomCapacity?.() ?? (Number(cfg.MAX_PLAYERS) > 0 ? Number(cfg.MAX_PLAYERS) : MAX_PLAYERS);
     this.maxPlayers = Math.max(2, Math.min(hardMax, Math.round(Number(opts.maxPlayers) || 2)));
     this.startCash = r2(Number(opts.startCash) || cfg.DEFAULT_START_CASH || 1000000);
     this.fillBots = opts.fillBots === true;
@@ -107,6 +108,7 @@ class Room extends EventEmitter {
     /** 对局中离席（弃赛）的席位（资产冻结在离席时刻，仍参与结算排名） */
     this.retired = [];
     this.newsLog = [];
+    this.riskReport = null;
 
     this.market = opts.market || null;
     this.engine = opts.engine || null;
@@ -300,8 +302,8 @@ class Room extends EventEmitter {
   /** AI 补位到目标人数 */
   _fillBots() {
     let i = 0;
-    let guard = 0;
-    while (this.seats.size < this._targetPlayers() && guard++ < 64) {
+    const target = this._targetPlayers();
+    while (this.seats.size < target) {
       const bot = this._makeBot(++i);
       if (!bot) break;
       if (!this.addPlayer(bot, { ready: true, silent: false })) break;
@@ -385,6 +387,7 @@ class Room extends EventEmitter {
     this.dayIndex = this.market.dayIndex || 0;
     this.retired = [];
     this.newsLog = [];
+    this.riskReport = null;
     this._orderStatus = new Map();
     this._notified = new Set();
     this.result = null;
@@ -516,6 +519,7 @@ class Room extends EventEmitter {
       }
 
       if (advance) this._maybeNews(tk);
+      if (!this.breakUntil) this._refreshRisk(tk, now);
       this._broadcastTick(tk);
       this._detectOrderChanges();
       if (this.seq % 3 === 0) this._broadcastRank();
@@ -524,6 +528,18 @@ class Room extends EventEmitter {
       this.log.error('tick 异常', err && err.stack ? err.stack : err);
     }
     this._scheduleTick();
+  }
+
+  _refreshRisk(tick, now) {
+    const last = this.riskReport;
+    if (last?.dayIndex === this.market.dayIndex && now - last.updatedAt < RISK_INTERVAL_MS) return;
+    try {
+      const quotes = tick.quotes || [];
+      this.riskReport = scanRoom(this.market, quotes, now);
+    } catch (err) {
+      this.riskReport = { dayIndex: this.market.dayIndex, updatedAt: now, stocks: [], failed: true };
+      this.log.warn('模拟风险监测暂时不可用', err.message);
+    }
   }
 
   /**

@@ -16,6 +16,19 @@ extension Dictionary where Key == String, Value == Any {
 
 enum GamePage { case login, lobby, trade, result }
 
+struct ChatMessage: Identifiable {
+    let id = UUID()
+    let nickname: String
+    let text: String
+    let isSystem: Bool
+
+    init(_ packet: Packet) {
+        nickname = packet.text("nick", "系统")
+        text = packet.text("text")
+        isSystem = packet.flag("system")
+    }
+}
+
 struct QuoteActivity {
     var samples = 0
     var total = 0.0
@@ -51,7 +64,7 @@ final class GameSession: ObservableObject {
     @Published var indices: [Packet] = []
     @Published var account: Packet = [:]
     @Published var ranking: [Packet] = []
-    @Published var chat: [Packet] = []
+    @Published var chat: [ChatMessage] = []
     @Published var news: [Packet] = []
     @Published var result: Packet = [:]
     @Published var teams: Packet = [:]
@@ -62,7 +75,6 @@ final class GameSession: ObservableObject {
     private(set) var activity: [String: QuoteActivity] = [:]
     @Published var advice: Packet = [:]
     @Published var marketAdvice: Packet = [:]
-    @Published var admin: Packet = [:]
 
     private var socket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
@@ -72,14 +84,12 @@ final class GameSession: ObservableObject {
     private var endpoint: URL?
     private var token: String?
     private var user = ""
-    private var local = false
     private var backend: Process?
     private var localEndpoint: URL?
     private var marketSequence: Int?
     private let dataDir: URL
     private let logURL: URL
 
-    var isLocal: Bool { local }
     var playerID: String { player.text("id") }
 
     init() {
@@ -107,10 +117,8 @@ final class GameSession: ObservableObject {
         connecting = true
         if let address = Self.socketURL(address) {
             stopBackend()
-            local = false
             connect(address)
         } else {
-            local = true
             startLocalServer()
         }
     }
@@ -220,6 +228,7 @@ final class GameSession: ObservableObject {
         if let process = backend, process.isRunning { process.terminate() }
         backend = nil
         localEndpoint = nil
+        try? FileManager.default.removeItem(at: dataDir.appendingPathComponent("desktop-server.url"))
     }
 
     private func startLocalServer() {
@@ -276,7 +285,7 @@ final class GameSession: ObservableObject {
         launchTask = Task { [weak self] in
             for _ in 0..<100 {
                 guard let self = self, !Task.isCancelled, self.backend === child else { return }
-                if !child.isRunning { self.localError("本地服务端已退出。可通过菜单打开服务端日志。"); return }
+                if !child.isRunning { self.localError("本地服务端已退出。日志位置：\(self.logURL.path)"); return }
                 if let log = try? FileHandle(forReadingFrom: self.logURL) {
                     log.seek(toFileOffset: offset)
                     let text = String(decoding: log.readData(ofLength: 16384), as: UTF8.self)
@@ -284,6 +293,8 @@ final class GameSession: ObservableObject {
                     if let row = text.split(separator: "\n").first(where: { $0.hasPrefix("THK_DESKTOP_READY ") }),
                        let port = Int(row.dropFirst("THK_DESKTOP_READY ".count)),
                        let url = URL(string: "ws://127.0.0.1:\(port)/ws") {
+                        let address = "http://127.0.0.1:\(port)"
+                        try? address.write(to: self.dataDir.appendingPathComponent("desktop-server.url"), atomically: true, encoding: .utf8)
                         self.localEndpoint = url
                         self.connect(url)
                         return
@@ -293,7 +304,7 @@ final class GameSession: ObservableObject {
             }
             guard let self = self, self.backend === child else { return }
             self.stopBackend()
-            self.localError("本地服务端启动超时。可通过菜单打开服务端日志。")
+            self.localError("本地服务端启动超时。日志位置：\(self.logURL.path)")
         }
     }
 
@@ -357,6 +368,7 @@ final class GameSession: ObservableObject {
             failure = nil
             if page == .login { page = .lobby }
             send("lobby:list")
+        case "server:config": config = packet.object("config")
         case "lobby:rooms":
             rooms = packet.rows("rooms")
         case "room:joined", "room:update":
@@ -403,14 +415,11 @@ final class GameSession: ObservableObject {
             else if packet.flag("active") { marketStatus = "休市 · \(packet.int("leftSec")) 秒" }
         case "account": account = packet
         case "rank": ranking = packet.rows("list")
-        case "chat": chat = Array((chat + [packet]).suffix(80))
+        case "chat": chat = Array((chat + [ChatMessage(packet)]).suffix(80))
         case "news": news = Array(([packet.object("news")] + news).prefix(50))
         case "kline": charts[packet.text("i") + "/" + packet.text("tf")] = packet.points("bars")
         case "ai:advice": advice = packet
         case "ai:market": marketAdvice = packet
-        case "admin:state", "admin:event", "admin:control":
-            admin = packet
-            if packet.text("action") == "end" { status = "已结算 \(packet.rows("results").count) 局" }
         case "game:over":
             result = packet.object("result")
             teams = packet.object("teams")
@@ -425,11 +434,4 @@ final class GameSession: ObservableObject {
         }
     }
 
-    func localAdminKey() -> String {
-        guard isLocal else { return "" }
-        return ((try? String(contentsOf: dataDir.appendingPathComponent("admin-key.txt"), encoding: .utf8)) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    func openLogs() { NSWorkspace.shared.open(logURL) }
 }

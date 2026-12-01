@@ -8,6 +8,9 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, mkdtempSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import config from '../server/src/config.js';
+
+const stockCount = config.STOCKS.length;
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 && args[i + 1] ? args[i + 1] : d; };
@@ -157,7 +160,7 @@ check(st.match, '房主开局成功', `stocks=${st.stocks}, view=${st.view}`);
 await B.eval(`
   const v = window.__ths.state;
   for (let i = 0; i < 80 && !v.match; i++) await new Promise(r => setTimeout(r, 250));
-  for (let i = 0; i < 60 && v.quotes.size < 61; i++) await new Promise(r => setTimeout(r, 250));
+  for (let i = 0; i < 60 && v.quotes.size < ${stockCount}; i++) await new Promise(r => setTimeout(r, 250));
   return v.view;
 `);
 
@@ -171,7 +174,7 @@ const snap = async (P, nick) => JSON.parse(await P.eval(`
     assets: v.account && Math.round(v.account.totalAssets), rank: v.rank.length, vclock: v.vclock });
 `));
 const [sa, sb] = [await snap(A, 'A'), await snap(B, 'B')];
-check(sa.quotes === 61 && sb.quotes === 61, '两边都收到 61 只股票行情', `${sa.quotes} / ${sb.quotes}`);
+check(sa.quotes === stockCount && sb.quotes === stockCount, `两边都收到 ${stockCount} 只股票行情`, `${sa.quotes} / ${sb.quotes}`);
 check(sa.price === sb.price, '两边看到同一价格（同一市场）', `${sa.price} / ${sb.price}`);
 check(sa.idx === 4 && sb.idx === 4, '两边都有 4 只指数（含纳斯达克综指/100）');
 check(sa.cash === 1000000 && sb.cash === 1000000, '开局资金各 100 万（账户独立）');

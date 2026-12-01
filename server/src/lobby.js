@@ -31,6 +31,10 @@ class Lobby extends EventEmitter {
     this.log = util.createLogger('lobby');
   }
 
+  roomCapacity() {
+    return this.store?.data?.settings?.maxPlayers ?? this.config.MAX_PLAYERS ?? 30;
+  }
+
   /* ═══════════════ 会话 ═══════════════ */
 
   get online() { return this.players.size; }
@@ -223,8 +227,8 @@ class Lobby extends EventEmitter {
     if (!player) return null;
     if (this.getRoomOf(player)) this.leaveRoom(player);
     const mode = this._modeOf(opts.mode);
-    const hardMax = Math.min(Number(this.config.MAX_PLAYERS) || 30, mode.maxPlayers);
-    const maxPlayers = Math.max(2, Math.min(hardMax, Math.round(Number(opts.maxPlayers) || mode.maxPlayers)));
+    const hardMax = Math.min(this.roomCapacity(), mode.maxPlayers);
+    const maxPlayers = Math.max(mode.minPlayers || 2, Math.min(hardMax, Math.round(Number(opts.maxPlayers) || hardMax)));
     const room = new Room({
       id: util.uid('r'),
       name: String(opts.name || '').trim() || `${player.nick}的房`,
@@ -292,11 +296,15 @@ class Lobby extends EventEmitter {
    */
   quickMatch(player, opts = {}) {
     const mode = this._modeOf(opts.mode);
+    const hardMax = Math.min(this.roomCapacity(), mode.maxPlayers);
+    const asked = Math.round(Number(opts.maxPlayers) || 0);
+    const wantMax = Math.max(mode.minPlayers || 2, Math.min(hardMax, asked || this.config.QUICK_MATCH_FILL || 8));
     let room = null;
     for (const r of this.rooms.values()) {
       if (r.mode !== mode.id) continue;
       if (r.status !== WAITING) continue;
       if (r.isFull()) continue;
+      if (r.maxPlayers > hardMax || (asked && r.maxPlayers !== wantMax)) continue;
       room = r;
       break;
     }
@@ -305,11 +313,6 @@ class Lobby extends EventEmitter {
       const res = this.joinRoom(player, room.id, { reqId: opts.reqId });
       if (!res.ok) return res;
     } else {
-      /* 玩家显式给了人数上限就按他的来（以及按这个人数补齐 AI）；
-         没给才用默认填充目标（QUICK_MATCH_FILL，避免一局塞 29 个机器人）。 */
-      const asked = Math.round(Number(opts.maxPlayers) || 0);
-      const wantMax = mode.id === '1v1' ? 2
-        : (asked >= 2 ? Math.min(mode.maxPlayers, asked) : Math.min(mode.maxPlayers, Number(this.config.QUICK_MATCH_FILL) || 8));
       room = this.createRoom(player, {
         name: '快速匹配',
         mode: mode.id,

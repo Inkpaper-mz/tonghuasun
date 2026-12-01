@@ -9,6 +9,7 @@
 import { el, clear, on, uid, round2, escapeHtml, confirmBox,
          fmtNum, fmtPrice } from '../util.js';
 import { patchUi, position, derived } from '../store.js';
+import { affordableBuyQuantity, buyOrderCost } from './sector-purchase.js';
 
 export function createOrderForm(host, ctx) {
   const state = ctx.state;
@@ -100,9 +101,7 @@ export function createOrderForm(host, ctx) {
     return Number(a.available != null ? a.available : a.cash) || 0;
   }
   function buyCost(price, qty) {
-    const f = feeCfg();
-    const amount = price * qty;
-    return amount + Math.max(amount * f.commissionRate, f.commissionMin) + amount * f.transferFee;
+    return buyOrderCost(price, qty, feeCfg());
   }
   function sellNet(price, qty) {
     const f = feeCfg();
@@ -111,11 +110,7 @@ export function createOrderForm(host, ctx) {
       - amount * f.stampTax - amount * f.transferFee;
   }
   function maxBuyQty(price) {
-    const avail = available();
-    if (!(price > 0) || avail <= 0) return 0;
-    let lots = Math.floor(avail / (price * 100));
-    while (lots > 0 && buyCost(price, lots * 100) > avail) lots -= 1;
-    return Math.max(0, lots) * 100;
+    return affordableBuyQuantity(available(), price, 100, feeCfg());
   }
   function cur() {
     const id = state.ui.stockId;
@@ -158,6 +153,7 @@ export function createOrderForm(host, ctx) {
   function validate() {
     const { id, meta, d } = cur();
     if (!id || !meta) return '请先在左侧行情列表中选择股票';
+    if (d?.halted) return '当前标的已停牌';
     const side = curSide();
     const price = readPrice();
     const qty = readQty();
@@ -166,7 +162,9 @@ export function createOrderForm(host, ctx) {
     if (up != null && price > up + 1e-6) return '委托价高于涨停价 ' + fmtPrice(up) + '，将被拒单';
     if (down != null && price < down - 1e-6) return '委托价低于跌停价 ' + fmtPrice(down) + '，将被拒单';
     if (!Number.isFinite(qty) || qty <= 0) return '请输入委托数量';
-    if (qty % 100 !== 0) return '委托数量必须是 100 股（1 手）的整数倍';
+    if (qty % 100 !== 0 && !(side === 'sell' && qty === Number(position(id)?.avail))) {
+      return '委托数量须为 100 股的整数倍，卖出全部可卖持仓时可包含零股';
+    }
     if (side === 'buy') {
       const cost = buyCost(price, qty);
       if (cost > available() + 1e-6) {
@@ -195,9 +193,9 @@ export function createOrderForm(host, ctx) {
     submitBtn.title = side === 'buy' ? '买入（Enter）' : '卖出（Enter）';
   }
   function switchSide(side) {
-    if (state.ui.orderSide === side) return;
     patchUi({ orderSide: side });
     update();
+    if (side === 'sell') pickPosition(1);
   }
 
   /* ═══════════ 更新（每秒 1 次 tick 调用，只改文本，不碰焦点） ═══════════ */
@@ -220,6 +218,7 @@ export function createOrderForm(host, ctx) {
        让用户可以直接敲价格——以前这里什么都没有，点了没有任何可见反馈。 */
     if (state.ui.focusOrderAt && state.ui.focusOrderAt !== lastFocusAt) {
       lastFocusAt = state.ui.focusOrderAt;
+      if (side === 'sell') qtyIn.value = String(Number(p?.avail) || 0);
       setTimeout(() => {
         try {
           if (document.activeElement !== priceIn) { priceIn.focus(); priceIn.select(); }
@@ -232,9 +231,10 @@ export function createOrderForm(host, ctx) {
       lastStock = id; lastSide = side; autoPrice = true;
       const cp = counterPrice(side, d);
       if (cp > 0 && document.activeElement !== priceIn) priceIn.value = fmtPrice(cp);
-      qtyIn.value = '100';
+      qtyIn.value = side === 'sell' ? String(Number(p?.avail) || 0) : '100';
     } else if (side !== lastSide) {
       lastSide = side;
+      qtyIn.value = side === 'sell' ? String(Number(p?.avail) || 0) : '100';
       if (autoPrice) {
         const cp = counterPrice(side, d);
         if (cp > 0 && document.activeElement !== priceIn) priceIn.value = fmtPrice(cp);
@@ -255,6 +255,7 @@ export function createOrderForm(host, ctx) {
       setText(hint, '最多可卖 ' + av + ' 股 / ' + (av / 100) + ' 手');
     }
 
+    submitBtn.disabled = !!d?.halted;
     refreshErr();
   }
 
@@ -335,7 +336,7 @@ export function createOrderForm(host, ctx) {
       const p = id ? position(id) : null;
       qty = p ? Number(p.avail) || 0 : 0;
     }
-    qty = Math.floor((qty * frac) / 100) * 100;
+    if (side !== 'sell' || frac !== 1) qty = Math.floor((qty * frac) / 100) * 100;
     qtyIn.value = String(qty);
     refreshErr();
   }

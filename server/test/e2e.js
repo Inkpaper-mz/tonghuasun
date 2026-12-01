@@ -18,6 +18,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 
+const STOCK_COUNT = require('../src/config').STOCKS.length;
 const NODE = process.execPath;
 const SERVER_JS = path.join(__dirname, '..', 'server.js');
 /* 端口：优先用环境变量；否则在 8900~8999 里随机挑一个**当前空闲**的端口。
@@ -296,7 +297,7 @@ function headCode(p) {
 function checkTick(t, metaById) {
   const problems = [];
   if (!Array.isArray(t.idx) || t.idx.length !== 4) problems.push(`idx 应为 4 条，实际 ${(t.idx || []).length}`);
-  if (!Array.isArray(t.quotes) || t.quotes.length !== 61) problems.push(`quotes 应为 61 条，实际 ${(t.quotes || []).length}`);
+  if (!Array.isArray(t.quotes) || t.quotes.length !== metaById.size) problems.push(`quotes 应为 ${metaById.size} 条，实际 ${(t.quotes || []).length}`);
   for (const q of (t.quotes || [])) {
     const meta = metaById.get(q.i);
     if (!meta) { problems.push(`${q.i} 不在 stocks 元数据里`); continue; }
@@ -468,7 +469,7 @@ async function main() {
 
   const matchId = gsA.match.id;
   const metaById = new Map((gsA.stocks || []).map(s => [s.id, s]));
-  eq('game:start.stocks.length = 61', (gsA.stocks || []).length, 61);
+  eq('game:start 股票数等于股票池配置', (gsA.stocks || []).length, STOCK_COUNT);
   ok('game:start.match 含开局时间、资金、行情配置，无预定结束时间',
     gsA.match.mode === '1v1' && !('durationSec' in gsA.match) && gsA.match.startCash === 1000000 &&
     gsA.match.tickMs === TICK_MS && gsA.match.virtualDayTicks === DAY_TICKS &&
@@ -481,7 +482,7 @@ async function main() {
   ok('room:update 状态 playing 且带 matchId', !!playingUpd);
 
   /* ─────────── 3. 行情 tick ─────────── */
-  section('3. 行情 tick（≥5 条 · 指数 · 61 只 · 五档 · 涨跌停区间）');
+  section('3. 行情 tick（≥5 条 · 指数 · 全股票池 · 五档 · 涨跌停区间）');
   const tickDeadline = Date.now() + 20000;
   while (A.count('tick') < 6 && Date.now() < tickDeadline) await sleep(150);
   const tickList = A.log.filter(m => m.t === 'tick');
@@ -497,7 +498,7 @@ async function main() {
   ok('tick.seq 单调递增', tickList.every((t, i) => i === 0 || Number(t.seq) > Number(tickList[i - 1].seq)));
   const allProblems = [];
   for (const t of tickList.slice(0, 5)) allProblems.push(...checkTick(t, metaById));
-  ok('每条 tick：61 只 · 价格在涨跌停内 · 五档 5 档 · avg>0 · 档位有序', allProblems.length === 0,
+  ok('每条 tick：全股票池 · 价格在涨跌停内 · 五档 5 档 · avg>0 · 档位有序', allProblems.length === 0,
     allProblems.slice(0, 4).join(' | '));
 
   /* ─────────── 4. 下单成交 + T+1 ─────────── */
@@ -948,7 +949,7 @@ async function main() {
   const qStart = await tryWait(Q, 'game:start', () => true, 15000);
   ok('AI 补齐后自动开局（收到 game:start）', !!qStart);
   if (qStart) {
-    eq('快速匹配局 stocks.length = 61', (qStart.stocks || []).length, 61);
+    eq('快速匹配局覆盖全股票池', (qStart.stocks || []).length, STOCK_COUNT);
     ok('快速匹配局 match.mode = ffa', qStart.match && qStart.match.mode === 'ffa');
   }
   const qRank = await tryWait(Q, 'rank', m => (m.list || []).some(r => r.isBot), 12000);
@@ -984,7 +985,7 @@ async function main() {
     ok('ai:advice（不传 stockId）返回大盘观点', !!mv);
     if (mv) {
       const bb = mv.breadth || {};
-      eq('大盘涨跌家数合计 = 股票总数', (bb.up || 0) + (bb.down || 0) + (bb.flat || 0), 61);
+      eq('大盘涨跌家数合计 = 股票总数', (bb.up || 0) + (bb.down || 0) + (bb.flat || 0), STOCK_COUNT);
       ok('市场情绪取值合法', ['strong', 'warm', 'flat', 'weak', 'panic'].includes(mv.mood && mv.mood.id),
         mv.mood && mv.mood.id);
       ok('AI 关注标的 3 只且代码真实', Array.isArray(mv.picks) && mv.picks.length === 3 &&

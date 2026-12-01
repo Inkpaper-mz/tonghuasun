@@ -14,6 +14,7 @@ import { patchUi } from '../store.js';
 import { createQuoteList } from '../components/quote-list.js';
 import { createDepth } from '../components/depth.js';
 import { createOrderForm } from '../components/order-form.js';
+import { createSectorPurchase } from '../components/sector-purchase.js';
 import { createTables } from '../components/tables.js';
 import { createChartPanel } from '../components/chart-panel.js';   // 图表区由他人实现，直接复用
 import { createAiPanel } from '../components/ai-panel.js';         // AI 投资顾问（AI 诊股）面板
@@ -170,7 +171,12 @@ export function renderTrade(ctx) {
     console.error('[trade] 图表区初始化失败', e);
   }
 
-  const quoteList = createQuoteList(left, ctx);
+  const quoteList = createQuoteList(left, ctx, (sector) => {
+    sectorPurchase.selectSector(sector);
+    toggleBottomCollapsed(false);
+    patchUi({ bottomTab: 'sectorBuy' });
+    syncSectorTab();
+  });
   const depth = createDepth(depthHost, ctx);
   const orderForm = createOrderForm(formHost, ctx);
   const tables = createTables(bottom, ctx);
@@ -188,6 +194,71 @@ export function renderTrade(ctx) {
   if (tabWrap) tabWrap.appendChild(aiTab);
   let aiOpen = false;
   aiTab.onclick = () => patchUi({ bottomTab: 'ai' });
+  const sectorPane = el('div', { class: 'tr-pane tr-sector-pane hidden' });
+  const sectorPurchase = createSectorPurchase(sectorPane, ctx);
+  const sectorTab = el('button', { class: 'tr-tab', type: 'button', text: '板块买入' });
+  if (bdEl) bdEl.appendChild(sectorPane);
+  if (tabWrap) tabWrap.appendChild(sectorTab);
+  sectorTab.onclick = () => {
+    toggleBottomCollapsed(false);
+    patchUi({ bottomTab: 'sectorBuy' });
+    if (state.ui.sector !== '全部') sectorPurchase.selectSector(state.ui.sector);
+    syncSectorTab();
+  };
+  const chatMessages = el('div', { class: 'tr-chat-messages', role: 'log', 'aria-label': '房间消息' });
+  const chatInput = el('input', { class: 'input', maxlength: '120', placeholder: '发送消息', 'aria-label': '发送消息' });
+  const chatSend = el('button', { class: 'btn btn-sm', type: 'submit', text: '发送' });
+  const chatForm = el('form', { class: 'tr-chat-compose' }, chatInput, chatSend);
+  const chatPane = el('div', { class: 'tr-pane tr-chat-pane hidden' }, chatMessages, chatForm);
+  const chatTab = el('button', { class: 'tr-tab', type: 'button', text: '聊天' });
+  if (bdEl) bdEl.appendChild(chatPane);
+  if (tabWrap) tabWrap.appendChild(chatTab);
+  chatTab.onclick = () => {
+    toggleBottomCollapsed(false);
+    patchUi({ bottomTab: 'chat' });
+  };
+  chatInput.oninput = () => { chatSend.disabled = !state.connected || !chatInput.value.trim(); };
+  chatForm.onsubmit = (event) => {
+    event.preventDefault();
+    const text = chatInput.value.trim();
+    if (!state.connected || !text) return;
+    if (ctx.net.send('room:chat', { text }) !== false) chatInput.value = '';
+    chatInput.oninput();
+  };
+  let chatLatest;
+  let chatVisible = false;
+  function syncChatTab() {
+    const visible = state.ui.bottomTab === 'chat';
+    chatPane.classList.toggle('hidden', !visible);
+    chatTab.classList.toggle('active', visible);
+    if (!visible) { chatVisible = false; return; }
+    if (sumLab) sumLab.textContent = '房间聊天';
+    const latest = state.chat.at(-1);
+    if (chatLatest !== latest || !chatVisible) {
+      const followLatest = !chatVisible || chatMessages.scrollHeight - chatMessages.scrollTop - chatMessages.clientHeight < 15;
+      const messages = state.chat.slice(-100);
+      chatMessages.replaceChildren(...messages.map(message => el('div', {},
+        el('strong', { text: (message.nick || '系统') + '：' }), document.createTextNode(message.text))));
+      if (!messages.length) chatMessages.append(el('div', { class: 'dim', text: '暂无消息' }));
+      if (followLatest) chatMessages.scrollTop = chatMessages.scrollHeight;
+      chatLatest = latest;
+    }
+    chatVisible = true;
+    chatInput.oninput();
+  }
+
+  function syncSectorTab() {
+    const visible = state.ui.bottomTab === 'sectorBuy';
+    sectorPane.classList.toggle('hidden', !visible);
+    sectorTab.classList.toggle('active', visible);
+    if (visible && bdEl) {
+      for (const pane of bdEl.children) {
+        if (pane !== sectorPane && pane.classList.contains('tr-pane')) pane.classList.add('hidden');
+      }
+    }
+    if (visible && sumLab) sumLab.textContent = '板块模拟委托';
+    sectorPurchase.update();
+  }
 
   /** AI 页与表格页互斥显示；每次切入 AI 页时把底部面板抬高到够看（不每帧改） */
   function syncAiTab() {
@@ -210,10 +281,10 @@ export function renderTrade(ctx) {
     aiOpen = on;
   }
 
-  const comps = [quoteList, depth, orderForm, tables];
+  const comps = [quoteList, depth, orderForm, tables, sectorPurchase];
   /* 标签点击要立即生效：否则要等到下一个 tick（1s）才切页，期间两个 pane 会同时显示 */
   const offTabClick = tabWrap
-    ? on(tabWrap, 'click', () => { aiPanel.update(); syncAiTab(); })
+    ? on(tabWrap, 'click', () => { tables.update(); aiPanel.update(); syncAiTab(); syncSectorTab(); syncChatTab(); })
     : (() => {});
 
   /* ═══════════ 状态刷新（每秒 1 次 tick；只做局部更新） ═══════════ */
@@ -230,6 +301,8 @@ export function renderTrade(ctx) {
     tables.update();
     aiPanel.update();
     syncAiTab();
+    syncSectorTab();
+    syncChatTab();
     const id = state.ui.stockId;
     if (chart) {
       try {

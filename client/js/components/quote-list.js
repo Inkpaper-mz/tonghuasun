@@ -39,7 +39,7 @@ const sumLv = (lv) => (lv || []).reduce((s, x) => s + (Number(x[1]) || 0), 0);
 
 const sigOf = (ids) => ids.join(',');
 
-export function createQuoteList(host, ctx) {
+export function createQuoteList(host, ctx, openSectorPurchase) {
   const state = ctx.state;
   const offs = [];
   const stats = new Map();   // id -> { samples, total, lastP, lastQ, lastTr, speed, vr }
@@ -57,10 +57,12 @@ export function createQuoteList(host, ctx) {
     class: 'input', type: 'text', autocomplete: 'off', spellcheck: 'false',
     placeholder: '代码/名称/拼音', value: state.ui.search || '',
   });
-  const sectorSel = el('select', { class: 'select', title: '板块筛选' });
+  const sectorSel = el('select', { class: 'select', title: '板块筛选', 'aria-label': '板块筛选' });
+  const buySector = el('button', { class: 'btn btn-sm', type: 'button', text: '买板块' });
+  buySector.onclick = () => openSectorPurchase(sectorSel.value);
   const countLab = el('span', { class: 'tr-count dim', text: '' });
   const titleLab = el('span', { class: 'tr-qtitle', text: '行情报价' });
-  const tools = el('div', { class: 'tr-qtools' }, search, sectorSel);
+  const tools = el('div', { class: 'tr-qtools' }, search, sectorSel, buySector);
   const hd = el('div', { class: 'panel-hd' }, titleLab, el('span', { class: 'hd-right' }, countLab));
   const wrap = el('div', { class: 'panel-bd scroll tr-qwrap' });
 
@@ -250,7 +252,7 @@ export function createQuoteList(host, ctx) {
       { t: watched ? '★' : '☆', c: 'c tr-star' + (watched ? ' on' : ''), star: true },
       { t: id, c: 'c code' },
       { t: name, c: 'l ellip' },
-      { t: fmtPct(d.changePct), c: pCls },
+      { t: d.halted ? '停牌' : fmtPct(d.changePct), c: d.halted ? 'tr-qhalt' : pCls },
       { t: fmtPrice(d.p), c: 'price ' + pCls + (zt || dt ? ' tr-bold' : '') },
       { t: signText(d.change), c: pCls },
       { t: fmtPrice(bid), c: signClass(bid != null ? bid - pc : 0) },
@@ -318,6 +320,7 @@ export function createQuoteList(host, ctx) {
     /* 计算行：自选模式只取自选股，其余模式取全市场；排序规则一致 */
     const q = String(ui.search || '').trim().toLowerCase();
     const sec = ui.sector || '全部';
+    buySector.disabled = sec === '全部';
     const rows = [];
     for (const id of state.stocks.keys()) {
       if (mode === 'watch' && !wSet.has(id)) continue;

@@ -49,6 +49,7 @@
 .tr-qtable thead th.l { text-align: left; }
 .tr-qtable thead th.c { text-align: center; }
 .tr-qrow { cursor: pointer; }
+.tr-qtable td.tr-qhalt { color: var(--warn); font-weight: 700; }
 .tr-qtable td.tr-bold { font-weight: 700; }
 
 /* ── 横向滚动：20 列总宽 1164px，左栏只有 320px ──
@@ -228,6 +229,17 @@ body.dark .tr-tab.active { color: var(--link); }
 .tr-tblwrap { position: relative; }
 .tr-pane { height: 100%; }
 .tr-pane.hidden { display: none; }
+.tr-sector-pane { overflow: auto; padding: 6px 8px; }
+.tr-sector-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 5px; }
+.tr-sector-controls .input { width: 132px; }
+.tr-sector-preview { margin-top: 5px; }
+.tr-sector-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px solid var(--border-2); }
+.tr-sector-row > :last-child { text-align: right; }
+.tr-chat-pane:not(.hidden) { display: flex; flex-direction: column; min-height: 0; }
+.tr-chat-messages { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 5px 8px; overflow-wrap: anywhere; }
+.tr-chat-messages > div { padding: 3px 0; white-space: pre-wrap; }
+.tr-chat-compose { display: flex; flex: none; gap: 6px; padding: 5px 8px; border-top: 1px solid var(--border-2); }
+.tr-chat-compose .input { flex: 1; min-width: 0; }
 .tr-scroll { height: 100%; overflow: auto; }
 .tr-scroll tfoot td { position: sticky; bottom: 0; z-index: 1; }
 .tr-me > td { background: var(--sel); font-weight: 700; }

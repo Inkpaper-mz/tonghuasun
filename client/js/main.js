@@ -5,6 +5,7 @@
 import { state, setState, patchUi, touch, stockList, activeStock } from './store.js';
 import { $, $$, el, clear, fmtMoney, fmtPct, fmtNum, fmtTime, fmtPrice, signClass, confirmBox, infoBox, escapeHtml, throttle, uid } from './util.js';
 import { createToast } from './components/toast.js';
+import { affordableBuyQuantity, buyOrderCost } from './components/sector-purchase.js';
 
 /* ───────── 0. 运行参数（?mock=1&real=1&view=trade&auto=1&nick=xxx）───────── */
 const Q = new URLSearchParams(location.search);
@@ -327,6 +328,7 @@ function wire() {
   });
 
   onMsg('lobby:rooms', (m) => { state.lobby.rooms = m.rooms || []; touch(); });
+  onMsg('server:config', (m) => { state.config = m.config || state.config; touch(); });
 
   onMsg('room:joined', (m) => { setState({ room: m.room }); touch(); });
 
@@ -419,7 +421,7 @@ function wire() {
     if (!m.news) return;
     state.news.unshift(m.news);
     if (state.news.length > 50) state.news.length = 50;
-    if (m.news.level === 'hot') toast.show(m.news.title, 'warn');
+    if (m.news.level === 'hot' || m.news.admin) toast.show(m.news.title, 'warn');
     notifyViews();
   });
 
@@ -912,7 +914,7 @@ async function handleCmd(cmd) {
       await infoBox('关于同花损', `<div style="text-align:center;padding:6px 0">
         <div style="font-size:20px;font-weight:700;color:#e01f26">同花损</div>
         <div class="dim" style="margin:4px 0 10px">同样的行情，不同的亏损。</div>
-        <div>商业模拟对战平台 <b>v1.1.0</b></div>
+        <div>商业模拟对战平台 <b>v1.2.0</b></div>
         <div class="dim" style="margin-top:6px">客户端：原生 ES Module + Canvas（无任何第三方库）</div>
         <div class="dim">服务端：Node.js（零 npm 依赖，支持 Windows Server / macOS / Linux）</div>
         <div class="dim" style="margin-top:8px">本游戏所有股票代码、名称、行情均为虚构，与真实市场无关，不构成任何投资建议。</div>
@@ -947,18 +949,21 @@ async function marketBuyActive() {
   ensureTrade();
   const a = activeStock();
   if (!a || !a.quote) { toast.show('请先在行情表里选择一只股票', 'warn'); return; }
-  const cash = state.account ? state.account.available : 0;
-  const price = a.quote.p;
-  const qty = Math.floor(cash / (price * 100 * 1.002)) * 100;
-  if (qty < 100) { toast.show('可用资金不足 100 股', 'warn'); return; }
+  const cash = Number(state.account?.available ?? state.account?.cash) || 0;
+  const price = state.source === 'mock' ? a.quote.s?.at(-1)?.[0] : a.quote.limitUp ?? a.meta.limitUp;
+  const lot = a.meta.lotSize || state.config?.lotSize || 100;
+  const fee = state.config?.fee;
+  const qty = affordableBuyQuantity(cash, price, lot, fee);
+  if (qty < lot) { toast.show('可用模拟资金不足一手，或当前暂无有效报价', 'warn'); return; }
+  const matchId = state.match?.id;
   const ok = await confirmBox({
     title: '全仓市价买入', danger: 'buy', okText: '确认买入',
     body: '<div>以 <b>市价</b> 买入 <b>' + escapeHtml(a.meta.name) + ' ' + a.id + '</b> 约 ' +
           '<span class="hl">' + qty + '</span> 股</div>' +
-          '<div class="dim">按现价 ' + fmtPrice(price) + ' 估算约 ' + fmtMoney(qty * price) +
-          ' 元；市价单会吃穿对手档位，有滑点成本。</div>',
+          '<div class="dim">按服务端规则预计冻结 ' + fmtMoney(buyOrderCost(price, qty, fee)) +
+          ' 元。实际成交以模拟撮合结果为准。</div>',
   });
-  if (!ok) return;
+  if (!ok || state.match?.id !== matchId) return;
   net.send('order:place', { stockId: a.id, side: 'buy', type: 'market', qty, reqId: uid('mb') });
 }
 

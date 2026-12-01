@@ -13,8 +13,8 @@
 > A **multiplayer networked stock-trading business-simulation battle game** that mimics the UI and workflow of **Tonghuashun (同花顺) for Windows**.
 
 * 🖥 **UI** — recreates the desktop feel of the Tonghuashun PC client: deep-blue title bar, menu bar, toolbar, MDI multi-tabs, dense quote table, 5-level order book, order ticket, and an index status bar.
-* 📈 **Market** — **61 fictional stocks** = 51 A-shares (including 30 "club-concept" stocks and the meme stock "*Wolong Shangshe*") + 10 Nasdaq stocks; 24 sectors move together, with price limits (A-shares ±10% / ±20%, US ±30%), 5-level depth, tick-by-tick trades, intraday chart, candlesticks + MA/MACD.
-* 🌐 **Four indices** — THK Composite (51 A-shares) / THK Component / **Nasdaq Composite** / **Nasdaq-100**, scrolling live in the status bar.
+* 📈 **Market** — **100 fictional stocks** = 87 A-shares (including 30 "club-concept" stocks and the meme stock "*Wolong Shangshe*") + 13 Nasdaq stocks; 28 sectors move together, with price limits (A-shares ±10% / ±20%, US ±30%), 5-level depth, tick-by-tick trades, intraday chart, candlesticks + MA/MACD.
+* 🌐 **Four indices** — THK Composite (87 A-shares) / THK Component / **Nasdaq Composite** / **Nasdaq-100**, scrolling live in the status bar.
 * 🕐 **Pacing** — 1 virtual minute = 5 real seconds; one virtual trading day = the morning session 09:30–11:30 (120 virtual minutes, ~10 real minutes), with a **60-second lunch break** between days (prices frozen, orders queue up). Speed is adjustable live from the ops console.
 * 🎛️ **Ops console** (`/admin.html`) — a GUI to **pick a stock → drop an event on it** (government subsidy / regulatory penalty / major-shareholder sell-down / trading halt / earnings blow-up …), plus market-wide events (central-bank hike/cut, national-team rescue, black swan) and **runtime controls** (pause/resume, speed, force lunch break, skip to the next trading day, end and settle matches).
 * 🤖 **AI investment advisor** (in the spirit of Tonghuashun's "AI Diagnosis"): 0–100 score + 5-tier rating + six sub-scores (valuation / trend / momentum / volume / order book / risk) + rationale + risk warnings + position advice + a one-click order-fill range with stop-loss and take-profit; plus a market-wide AI view (mood, advancers/decliners, leading sectors, AI watchlist). **Scores are computed server-side from the "intrinsic value", so the client cannot forge them.**
@@ -48,7 +48,7 @@ Runs 5 suites, **344 assertions** in total:
 |---|---|---|---|
 | 1 | `server/test/market.test.js` | 48 | Price limits / depth / turnover / VWAP / book merging / indices / intrinsic value |
 | 2 | `server/test/engine.test.js` | 29 | Frozen-funds conservation / player-to-player crossing / fees to the cent / order cap / T+1 / **resting-order sweep** |
-| 3 | `server/test/ai.test.js` | 51 | AI diagnosis structure / valuation direction / position advice / all 61 stocks / market view |
+| 3 | `server/test/ai.test.js` | 51 | AI diagnosis structure / valuation direction / position advice / all stocks / market view |
 | 4 | `server/test/e2e.js` | 192 | Real WS, two clients: create room → start → order → T+1 → cancel → reconnect → quick match |
 | 5 | `tools/duel.mjs` | 24 | Two **real browsers** in the same match (depth shape, merging, settlement) |
 

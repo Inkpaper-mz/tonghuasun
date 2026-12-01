@@ -10,8 +10,7 @@
    ─ 所有外部数据一律经 textContent 写入 DOM；全程不使用 innerHTML
    ─ 断线指数退避重连（1→8s），重连后用 localStorage 里的密钥自动重新鉴权
    ─ 每 2.5s 轮询 admin:state；页面隐藏时暂停，重新可见立即刷一次
-   ─ 快照里所有个股：取 movers.up + movers.down + special 的去重并集
-     （服务端 admin:state 未提供全量 61 只清单；若将来带 stocks 字段会自动并入）
+   ─ 优先展示 stocks 全量行情，同时兼容仅返回榜单与特殊状态的旧服务端
    ═══════════════════════════════════════════════════════════════════════════ */
 
 /* ───────────────────────── 常量 ───────────────────────── */
@@ -91,6 +90,7 @@ const S = {
   serverTime: 0,
   online: 0,
   rooms: [],
+  riskRoomId: '',
   indices: [],
   movers: { up: [], down: [] },
   special: [],
@@ -357,7 +357,7 @@ function ensureSelection() {
   if (S.mode === 'stock') {
     if (S.stockId) {
       const row = S.universe.get(S.stockId);
-      if (row) S.selectedRow = row;          // 仍在篮子内：刷新最新行情
+      if (Number.isFinite(row?.p)) S.selectedRow = row;
       return;                                // 掉出篮子：保留选中与最后已知数据
     }
     const first = S.movers.up[0] || S.movers.down[0] || (S.universe.size ? S.universe.values().next().value : null);
@@ -373,7 +373,11 @@ function ensureSelection() {
 function currentStock() {
   if (!S.stockId) return null;
   const live = S.universe.get(S.stockId);
-  if (live) { S.selectedRow = live; return { id: S.stockId, row: live, stale: false }; }
+  if (Number.isFinite(live?.p)) {
+    S.selectedRow = live;
+    return { id: S.stockId, row: live, stale: false };
+  }
+  if (live && !Number.isFinite(S.selectedRow?.p)) return { id: S.stockId, row: live, stale: false };
   return { id: S.stockId, row: S.selectedRow, stale: true };
 }
 
@@ -604,6 +608,7 @@ function renderLog() {
 function renderAll() {
   renderTop();
   renderLeft();
+  renderRiskList();
   renderMid();
   renderRight();
   const app = $('#adminApp');
@@ -612,6 +617,8 @@ function renderAll() {
 
 /* ── 顶栏 ── */
 function renderTop() {
+  $('#capacityOpen').hidden = !S.authed || !S.snapshot?.settings?.maxCapacity;
+  $('#customOpen').hidden = !S.authed || !S.snapshot?.settings?.customEvents;
   const dot = $('#connDot');
   const txt = $('#connText');
   if (dot) dot.className = 'adm-dot ' + (S.conn === 'open' ? 'is-open' : S.conn === 'connecting' ? 'is-connecting' : 'is-closed');
@@ -627,6 +634,89 @@ function renderTop() {
   const mrSub = $('#marketRowSub');
   if (mrSub) mrSub.textContent = S.catalog.length ? `${S.catalog.filter((e) => e.scope === 'market').length} 项宏观事件` : '宏观事件';
   updateGateFoot();
+}
+
+function bindCustomControls() {
+  const show = (dialog) => {
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+  };
+  const close = (dialog) => {
+    if (typeof dialog.close === 'function') dialog.close();
+    else dialog.removeAttribute('open');
+  };
+  const capacity = $('#capacityDialog');
+  const count = $('#capacityLimit');
+  const capacityForm = $('#capacityForm');
+  const capacityStatus = $('#capacityStatus');
+  $('#capacityOpen').addEventListener('click', () => {
+    const settings = S.snapshot.settings;
+    count.min = settings.minCapacity;
+    count.max = settings.maxCapacity;
+    count.value = settings.maxPlayers;
+    capacityStatus.textContent = '';
+    show(capacity);
+  });
+  capacityForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const submit = capacityForm.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      const maxPlayers = count.valueAsNumber;
+      const m = await request('admin:settings', { key: S.key, maxPlayers });
+      applySnapshot(m);
+      capacityStatus.textContent = `已保存。新房间最多 ${m.settings.maxPlayers} 人。`;
+      logAdd('ok', '人数上限', '新房间', `${m.settings.maxPlayers} 人`, '已保存');
+    } catch (err) {
+      capacityStatus.textContent = errText(err);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+
+  const custom = $('#customDialog');
+  const customForm = $('#customForm');
+  const customStatus = $('#customStatus');
+  let target;
+  $('#customOpen').addEventListener('click', () => {
+    target = targetInfo();
+    $('#customTarget').textContent = target.label;
+    customStatus.textContent = '';
+    show(custom);
+  });
+  customForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = new FormData(customForm);
+    const data = {
+      scope: target.mode, title: String(form.get('title')).trim(), body: String(form.get('body')).trim(),
+      direction: Number(form.get('direction')), impact: Number(form.get('impact')) / 100,
+      fairPct: Number(form.get('fairPct')) / 100, haltTicks: Number(form.get('haltTicks')),
+      floorTicks: Number(form.get('floorTicks')),
+    };
+    if (!data.title || !data.body) { customStatus.textContent = '请填写标题和正文。'; return; }
+    if ((target.mode === 'stock' && !target.stockId) || (target.mode === 'sector' && !target.sector)) {
+      customStatus.textContent = '请关闭对话框并选择事件目标。';
+      return;
+    }
+    const submit = customForm.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      const m = await request('admin:event', {
+        key: S.key, eventId: 'custom', custom: data, stockId: target.stockId, sector: target.sector,
+      }, EVENT_TIMEOUT);
+      applySnapshot(m);
+      logAdd('ok', data.title, target.label, `${m.applied.length} 局`, '自定义事件已投放');
+      customForm.reset();
+      close(custom);
+    } catch (err) {
+      customStatus.textContent = errText(err);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  for (const button of document.querySelectorAll('[data-close-dialog]')) {
+    button.addEventListener('click', () => close(button.closest('dialog')));
+  }
 }
 
 /* ── 左栏 ── */
@@ -720,6 +810,62 @@ function renderMid() {
   renderTarget();
   renderControls();
   renderOps();
+}
+
+const RISK_ACTIONS = {
+  review_halt: '建议复核并考虑停牌',
+  watch: '建议重点观察',
+  normal: '继续观察',
+  halted: '已停牌',
+  collecting: '采集本交易日行情',
+};
+
+function selectedRiskRoom() {
+  return S.snapshot?.risk?.rooms?.find(room => room.roomId === S.riskRoomId);
+}
+
+function renderRiskList() {
+  const panel = $('#riskPanel');
+  const list = $('#riskList');
+  const select = $('#riskRoom');
+  const report = S.snapshot?.risk;
+  panel.hidden = !S.authed || !report;
+  if (panel.hidden) return;
+  const rooms = Array.isArray(report.rooms) ? report.rooms : [];
+  if (!rooms.some(room => room.roomId === S.riskRoomId)) S.riskRoomId = rooms[0]?.roomId || '';
+  const signature = rooms.map(room => room.roomId).join(',');
+  if (select.dataset.rooms !== signature) {
+    select.dataset.rooms = signature;
+    select.replaceChildren(...rooms.map(room => {
+      const option = el('option', null, room.roomId);
+      option.value = room.roomId;
+      return option;
+    }));
+  }
+  select.value = S.riskRoomId;
+  select.disabled = rooms.length < 2;
+  const room = selectedRiskRoom();
+  $('#riskClock').textContent = room?.updatedAt
+    ? `${fmtClock(room.updatedAt)} · 每 ${report.intervalSec} 秒`
+    : `每 ${report.intervalSec} 秒`;
+  clear(list);
+  const ranked = (room?.stocks || []).filter(row => Number.isFinite(row.score))
+    .sort((a, b) => b.score - a.score).slice(0, 5);
+  if (!ranked.length) {
+    const message = !room ? '等待对局开始'
+      : room.state === 'paused' ? '对局暂停或休市，监测暂缓'
+        : room.state === 'unavailable' ? '暂时无法计算风险，等待下一次更新'
+        : '等待至少 15 根完整的模拟分钟线';
+    list.appendChild(el('div', 'adm-risk-summary', message));
+  }
+  for (const row of ranked) {
+    const item = el('div', 'adm-risk-row');
+    const button = el('button', 'adm-btn adm-btn-mini', row.name + ' ' + row.id);
+    button.type = 'button';
+    button.addEventListener('click', () => selectStock(row.id));
+    item.append(button, el('span', row.action === 'review_halt' ? 'adm-risk-action' : '', `${row.score}/100 · ${RISK_ACTIONS[row.action]}`));
+    list.appendChild(item);
+  }
 }
 
 function renderModeTabs() {
@@ -832,7 +978,7 @@ function renderTarget() {
   stats.appendChild(kv('现价', fmtPrice(s.p), signCls(s.chg) + (cur.stale ? ' adm-stale' : ''), 'targetPrice'));
   stats.appendChild(kv('涨跌幅', fmtPct(s.chg), signCls(s.chg) + (cur.stale ? ' adm-stale' : ''), 'targetChg'));
   stats.appendChild(kv('内在价值', fmtPrice(s.fair), 'small' + (cur.stale ? ' adm-stale' : ''), 'targetFair'));
-  const flagTxt = [
+  const flagTxt = !Number.isFinite(s.p) ? '暂无报价' : [
     f.halted ? '停牌中（剩 ' + f.haltLeft + ' tick）' : '',
     f.floor ? '托底中（剩 ' + f.floorLeft + ' tick）' : '',
   ].filter(Boolean).join(' + ') || '正常交易';
@@ -840,13 +986,29 @@ function renderTarget() {
   host.appendChild(stats);
 
   const note = cur.stale
-    ? '该股已掉出本帧快照的涨 / 跌榜，价格显示为最后一次已知值（选中不会自动跳走，避免误投）。事件依然作用于所有进行中对局的这只股票。'
+    ? '当前行情快照没有此股票的报价，显示最后一次收到的数据。'
     : (f.local
       ? '剩余 tick 由本控制台按 welcome.tickMs 本地估算：服务端 admin:state 的 halted / floor / special 恒为空（net.js 在 getState() 快照副本上读了不存在的 haltedUntil 字段），服务端修好后本页自动改用服务端数据。'
       : (f.halted || f.floor
         ? '状态与剩余 tick 来自服务端快照。'
-        : '个股事件作用于所有进行中对局里的这只股票。快照只给涨 / 跌榜各 8 条，选中后保持稳定。'));
+        : '个股事件作用于所有进行中对局里的这只股票。'));
   host.appendChild(el('div', 'adm-target-note', note));
+  const riskRoom = selectedRiskRoom();
+  const risk = riskRoom?.stocks?.find(row => row.id === s.id);
+  if (risk) {
+    const score = Number.isFinite(risk.score) ? ` ${risk.score}/100` : '';
+    host.appendChild(el('div', risk.action === 'review_halt' ? 'adm-risk-summary adm-risk-action' : 'adm-risk-summary',
+      `模拟风险${score} · ${riskRoom.roomId} · ${RISK_ACTIONS[risk.action]}`));
+    if (risk.factors?.length) {
+      const factors = el('div', 'adm-risk-factors');
+      for (const factor of risk.factors) {
+        factors.appendChild(el('span', 'adm-dim', `${factor.label} ${factor.value}（+${factor.points}）`));
+      }
+      host.appendChild(factors);
+    }
+  } else if (riskRoom?.state === 'paused') {
+    host.appendChild(el('div', 'adm-risk-summary', '对局暂停或休市，监测暂缓'));
+  }
 }
 
 function renderControls() {
@@ -1263,6 +1425,11 @@ function bind() {
   if (ticks) ticks.addEventListener('input', () => {
     S.ticks = Math.max(0, Math.round(num(ticks.value)));
   });
+  $('#riskRoom').addEventListener('change', (event) => {
+    S.riskRoomId = event.currentTarget.value;
+    renderRiskList();
+    renderTarget();
+  });
 
   /* 日志工具 */
   const lc = $('#logClear');
@@ -1318,6 +1485,7 @@ function init() {
   S.ticks = DEFAULT_TICKS;
 
   bind();
+  bindCustomControls();
   showGate();
   setGateError('');
   syncKeyInputs();

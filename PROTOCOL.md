@@ -61,7 +61,7 @@
 
 ```jsonc
 // 连接建立后服务端立即推送
-{"t":"welcome","server":"同花损","version":"1.1.0","serverTime":1730000000000,"tickMs":1000,"online":3}
+{"t":"welcome","server":"同花损","version":"1.2.0","serverTime":1730000000000,"tickMs":1000,"online":3}
 
 // login 成功
 {"t":"login_ok","token":"...","serverTime":..., 
@@ -189,7 +189,7 @@ K 线（`kline:get` 回复，或开局后服务端主动推送一次 `1d`）：
 ### 2.4a 运维控制台（人工宏观事件）
 
 > 需要 `THK_ADMIN_KEY`（未设置时服务端启动会自动生成并写入 `data/admin-key.txt`，控制台入口 `/admin.html`）。
-> 这些消息**不需要登录**，但必须携带正确密钥；只在有进行中对局时生效。
+> 这些消息**不需要登录**，但必须携带正确密钥。投放事件和对局控制需要进行中的对局。
 
 | 消息 | 字段 | 说明 |
 |---|---|---|
@@ -197,6 +197,11 @@ K 线（`kline:get` 回复，或开局后服务端主动推送一次 `1d`）：
 | `admin:event` | `key` `eventId` `stockId?` `sector?` `strength?`(0.1~1.5) `ticks?` | 投放事件（政府补贴/央行加息/国家队救市/停牌…共 23 种） |
 | `admin:control` | `key` `action` `secondsPerMinute?` `seconds?` `roomId?` | 运行时控制：`pause` `resume` `speed` `break` `endbreak` `nextday` `end`（结束并结算指定房间，省略 `roomId` 时结算全部进行中的对局） |
 | `admin:state` | `key` | 只拉实时快照（控制台轮询用） |
+| `admin:settings` | `key` `maxPlayers`（4–100 整数） | 保存服务器的新房间人数上限，并向已登录玩家推送 `server:config` |
+
+自定义事件使用 `admin:event`，令 `eventId` 为 `custom`，并提交 `custom` 对象。对象包含 `scope`（`stock`、`sector` 或 `market`）、`title`（1–80 字符）、`body`（1–500 字符）、`direction`（−1、0、1）、`impact`（0–1）、`fairPct`（−0.25 至 0.25）、`haltTicks` 和 `floorTicks`（0–600 虚拟分钟）。个股和板块目标传在请求的 `stockId` 或 `sector` 中。
+
+管理快照的 `risk` 提供 `intervalSec` 和各房间的 `roomId`、`state`、`updatedAt` 与 `stocks`。个股条目含风险 `score`（0–100，暂停交易或历史不足时为 `null`）、建议 `action` 和各项量化因素 `factors`。 `review_halt` 表示管理员可复核是否停牌。
 
 `admin:event` / `admin:control` 的回复 = 操作结果 + **完整快照**：
 

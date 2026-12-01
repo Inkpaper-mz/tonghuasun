@@ -16,7 +16,7 @@ const MAX_MATCHES = 200;
 const SAVE_DEBOUNCE_MS = 1000;
 
 function emptyData() {
-  return { version: VERSION, players: {}, matches: [] };
+  return { version: VERSION, players: {}, matches: [], settings: {} };
 }
 
 function num(v, fallback = 0) {
@@ -76,7 +76,10 @@ class Store {
         players[p.nick] = p;
       }
       const matches = Array.isArray(raw.matches) ? raw.matches.filter(m => m && typeof m === 'object').slice(-MAX_MATCHES) : [];
-      this.data = { version: num(raw.version, VERSION), players, matches };
+      const maxPlayers = raw.settings?.maxPlayers;
+      const settings = Number.isInteger(maxPlayers) && maxPlayers >= defaultConfig.ROOM_CAPACITY_MIN &&
+        maxPlayers <= defaultConfig.ROOM_CAPACITY_MAX ? { maxPlayers } : {};
+      this.data = { version: num(raw.version, VERSION), players, matches, settings };
     } catch {
       this.data = emptyData();
     }
@@ -93,6 +96,17 @@ class Store {
     } catch {
       return false;
     }
+  }
+
+  setRoomCapacity(maxPlayers) {
+    const settings = { maxPlayers };
+    try {
+      util.atomicWriteSync(this.file, JSON.stringify({ ...this.data, settings }, null, 2));
+    } catch {
+      return false;
+    }
+    this.data.settings = settings;
+    return true;
   }
 
   /** 防抖 1s 落盘 */

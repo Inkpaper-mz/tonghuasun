@@ -17,7 +17,7 @@ import { touch } from './store.js';
 /* ═══════════════ 0. 常量（与 PROTOCOL.md / config 对齐） ═══════════════ */
 
 const SERVER = '同花损';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const BASE_TICK_MS = 1000;
 /* ── 时间节奏（与 server/src/config.js 对齐）──
    1 个虚拟分钟 = VIRTUAL_MINUTE_TICKS 个 tick = 5 秒真实时间；
@@ -50,7 +50,7 @@ const START_CASH_OPTIONS = [100000, 1000000, 5000000];
 
 const AVATARS = ['🐂', '🐻', '🐷', '🐔', '🦆', '🐸', '🐵', '🐯', '🦊', '🐼', '🦄', '👽'];
 
-/* 20 只虚构股票：A 股风格假代码 + 搞笑仿名 + 板块 + 拼音（搜索用） */
+/* 虚构股票：模拟代码、板块和搜索别名 */
 const STOCK_DEFS = [
   { id: '600519', name: '贵州毛台', sector: '白酒', base: 1680.00, pe: 31.2, floatMv: 2.10e12, vpm: 38000, py: 'guizhoumaotai gzmt' },
   { id: '000858', name: '五粮溢', sector: '白酒', base: 142.50, pe: 18.4, floatMv: 5.53e11, vpm: 210000, py: 'wuliangyi wly' },
@@ -120,6 +120,47 @@ const STOCK_DEFS = [
   { id: '600763', name: '红十字医疗', sector: '公共事业', base: 44.20, pe: 37.9, floatMv: 4.86e+10, vpm: 33000, py: 'hongshizi hsz', sigma: 0.0038, drift: 4e-05, beta: 1.18 },
   { id: '600760', name: '心向蓝天航空', sector: '航空制造', base: 38.75, pe: 49.3, floatMv: 5.04e+10, vpm: 39000, py: 'xinxianglantian xxlt', sigma: 0.0042, drift: 5e-05, beta: 1.35 },
   { id: '600160', name: '化世界新材', sector: '新材料', base: 10.55, pe: 25.6, floatMv: 2.32e+10, vpm: 66000, py: 'huashijie hsj', sigma: 0.004, drift: 3e-05, beta: 1.24 },
+
+  // 新增虚构上市公司
+  { id: '600901', name: '恒小集团', sector: '地产', base: 5.86, pe: 9.4, floatMv: 36332000000, vpm: 248000, py: 'hengxiaojituan hxjt', sigma: 0.0058, drift: -3e-05, beta: 1.55 },
+  { id: '300901', name: '乐逝TV', sector: '文体传媒', base: 12.74, pe: 42.1, floatMv: 10446800000, vpm: 32800, py: 'leshitv lstv', sigma: 0.006, drift: 4e-05, beta: 1.65 },
+  { id: '603901', name: '王梓憧股份', sector: '商业', base: 23.68, pe: 30.8, floatMv: 26048000000, vpm: 44000, py: 'wangzichong wzc', sigma: 0.0044, drift: 5e-05, beta: 1.32 },
+  { id: '603902', name: '江氏集团', sector: '商贸零售', base: 15.28, pe: 21.5, floatMv: 27504000000, vpm: 72000, py: 'jiangshijituan jsjt', sigma: 0.0038, drift: 3e-05, beta: 1.16 },
+  { id: '601901', name: '工伤银行', sector: '金融', base: 6.42, pe: 6.8, floatMv: 96300000000, vpm: 600000, py: 'gongshangyinhang gsyh', sigma: 0.0023, drift: 2e-05, beta: 0.93 },
+  { id: '601902', name: '大流士资本', sector: '金融', base: 26.15, pe: 22.7, floatMv: 28765000000, vpm: 44000, py: 'daliushiziben dlszb', sigma: 0.0041, drift: 4e-05, beta: 1.44 },
+  { id: '300902', name: 'Link软件', sector: '软件服务', base: 34.8, pe: 46.2, floatMv: 33408000000, vpm: 38400, py: 'linkruanjian link', sigma: 0.005, drift: 6e-05, beta: 1.48 },
+  { id: '300903', name: '米蛤油', sector: '游戏', base: 67.25, pe: 38.5, floatMv: 87425000000, vpm: 52000, py: 'mihayou mhy', sigma: 0.0057, drift: 9e-05, beta: 1.62 },
+  { id: 'TAK3', name: 'Take Three', sector: '游戏', market: 'us', limitPct: 0.3, base: 112.4, pe: 31.8, floatMv: 29224000000, vpm: 10400, py: 'take three takethree', sigma: 0.0054, drift: 8e-05, beta: 1.55 },
+  { id: '300904', name: '玉璧Ubihard', sector: '游戏', base: 28.92, pe: 29.9, floatMv: 21400800000, vpm: 29600, py: 'yubi ubihard yb', sigma: 0.0051, drift: 4e-05, beta: 1.47 },
+  { id: '600902', name: '大米股份', sector: '消费电子', base: 32.64, pe: 25.3, floatMv: 78336000000, vpm: 96000, py: 'damigufen dmgf', sigma: 0.0046, drift: 6e-05, beta: 1.4 },
+  { id: '600903', name: '海行航空', sector: '航空制造', base: 8.46, pe: 20.6, floatMv: 26226000000, vpm: 124000, py: 'haixinghangkong hxhk', sigma: 0.0039, drift: 2e-05, beta: 1.23 },
+  { id: '300905', name: '库罗', sector: '游戏', base: 42.76, pe: 48.0, floatMv: 30359600000, vpm: 28400, py: 'kuluo kl', sigma: 0.0058, drift: 9e-05, beta: 1.65 },
+  { id: '601903', name: '九分资本', sector: '金融', base: 18.93, pe: 24.9, floatMv: 16279800000, vpm: 34400, py: 'jiufenziben jfzb', sigma: 0.0046, drift: 4e-05, beta: 1.43 },
+  { id: 'XSPC', name: 'Xspace', sector: '航天科技', market: 'us', limitPct: 0.3, base: 86.3, pe: 57.5, floatMv: 40561000000, vpm: 18800, py: 'xspace', sigma: 0.0065, drift: 0.0001, beta: 1.86 },
+  { id: 'CORN', name: 'CornHub', sector: '文体传媒', market: 'us', limitPct: 0.3, base: 19.8, pe: 34.4, floatMv: 12276000000, vpm: 24800, py: 'cornhub', sigma: 0.0059, drift: 6e-05, beta: 1.58 },
+  { id: '300906', name: '61直播', sector: '文体传媒', base: 11.38, pe: 41.9, floatMv: 9445400000, vpm: 33200, py: '61zhibo zb', sigma: 0.0061, drift: 4e-05, beta: 1.66 },
+  { id: '300907', name: '自截挑动', sector: '软件服务', base: 55.46, pe: 64.1, floatMv: 51023200000, vpm: 36800, py: 'zijietiaodong zjtd', sigma: 0.006, drift: 0.0001, beta: 1.73 },
+  { id: '603903', name: '春风精灵', sector: '时尚消费', base: 21.58, pe: 33.5, floatMv: 14674400000, vpm: 27200, py: 'chunfengjingling cfjl', sigma: 0.0046, drift: 5e-05, beta: 1.33 },
+  { id: '603904', name: '德州烟草', sector: '商贸零售', base: 39.2, pe: 19.6, floatMv: 29400000000, vpm: 30000, py: 'dezhouyancao dzyc', sigma: 0.0032, drift: 3e-05, beta: 1.06 },
+  { id: '600904', name: '碧桂圆', sector: '地产', base: 7.24, pe: 9.8, floatMv: 60092000000, vpm: 332000, py: 'biguiyuan bgy 碧桂园', sigma: 0.0041, drift: 0.00002, beta: 1.31 },
+  { id: '601904', name: '交痛银行', sector: '金融', base: 5.18, pe: 7.4, floatMv: 50764000000, vpm: 392000, py: 'jiaotongyinhang jtyh 交通银行 交行', sigma: 0.0026, drift: 0.00002, beta: 1.09 },
+  { id: '601905', name: '东方财负', sector: '金融', base: 18.72, pe: 19.7, floatMv: 31824000000, vpm: 68000, py: 'dongfangcaifu dfcf 东方财富 东财', sigma: 0.0043, drift: 0.00002, beta: 1.34 },
+  { id: '300908', name: '金山半工', sector: '软件服务', base: 26.48, pe: 42.3, floatMv: 20654400000, vpm: 31200, py: 'jinshanbangong jsbg 金山办公 WPS', sigma: 0.0054, drift: 0.00005, beta: 1.51 },
+  { id: '300909', name: '联响集团', sector: '消费电子', base: 31.75, pe: 28.4, floatMv: 38100000000, vpm: 48000, py: 'lianxiangjituan lxjt 联想集团 联想 Lenovo', sigma: 0.005, drift: 0.00005, beta: 1.45 },
+  { id: '688901', name: '喂耳股份', sector: '半导体', base: 54.36, pe: 49.6, floatMv: 44031600000, vpm: 32400, py: 'weiergufen wegf 韦尔股份 韦尔', sigma: 0.0055, drift: 0.00005, beta: 1.52 },
+  { id: '600905', name: '喂来汽车', sector: '新能源', base: 19.26, pe: 31.2, floatMv: 38520000000, vpm: 80000, py: 'weilaiqiche wlqc 蔚来汽车 蔚来 NIO', sigma: 0.0048, drift: 0.00005, beta: 1.42 },
+  { id: '600906', name: '鲸科能源', sector: '光伏', base: 14.58, pe: 22.8, floatMv: 18954000000, vpm: 52000, py: 'jingkenengyuan jkny 晶科能源 晶科', sigma: 0.0044, drift: 0.00002, beta: 1.36 },
+  { id: '603905', name: '疼讯游戏', sector: '游戏', base: 28.42, pe: 37.6, floatMv: 18473000000, vpm: 26000, py: 'tengxunyouxi txyx 腾讯游戏 腾讯 Tencent', sigma: 0.0058, drift: 0.00005, beta: 1.57 },
+  { id: '300910', name: '网抑游戏', sector: '游戏', base: 42.13, pe: 48.1, floatMv: 25278000000, vpm: 24000, py: 'wangyiyouxi wyyx 网易游戏 网易 NetEase', sigma: 0.0061, drift: 0.00005, beta: 1.61 },
+  { id: '300911', name: '忙果超媒', sector: '文体传媒', base: 16.62, pe: 32.5, floatMv: 15290400000, vpm: 36800, py: 'mangguochaomei mgcm 芒果超媒 芒果TV', sigma: 0.0054, drift: 0.00005, beta: 1.51 },
+  { id: '603906', name: '顺风速晕', sector: '商贸零售', base: 12.56, pe: 17.5, floatMv: 32656000000, vpm: 104000, py: 'shunfengsuyun sfsy 顺丰速运 顺丰 SF', sigma: 0.0037, drift: 0.00002, beta: 1.25 },
+  { id: '600907', name: '难方航空', sector: '航空制造', base: 9.9, pe: 20.1, floatMv: 26730000000, vpm: 108000, py: 'nanfanghangkong nfhk 南方航空 南航 中国南方航空', sigma: 0.0039, drift: 0.00002, beta: 1.28 },
+  { id: '688902', name: '航天磕技', sector: '航天科技', base: 63.45, pe: 59.4, floatMv: 29187000000, vpm: 18400, py: 'hangtiankeji htkj 航天科技 中国航天', sigma: 0.006, drift: 0.00005, beta: 1.6 },
+  { id: '603907', name: '海底唠', sector: '食品餐饮', base: 24.83, pe: 27.8, floatMv: 21850400000, vpm: 35200, py: 'haidilao hdl 海底捞', sigma: 0.0037, drift: 0.00002, beta: 1.25 },
+  { id: '603908', name: '可口渴乐', sector: '食品', base: 17.39, pe: 20.4, floatMv: 39997000000, vpm: 92000, py: 'kekoukele kkkl 可口可乐 Coca-Cola', sigma: 0.0034, drift: 0.00002, beta: 1.21 },
+  { id: '603909', name: '泸州唠窖', sector: '白酒', base: 47.29, pe: 25.1, floatMv: 42561000000, vpm: 36000, py: 'luzhoulaojiao lzlj 泸州老窖', sigma: 0.0032, drift: 0.00002, beta: 1.18 },
+  { id: '300912', name: '同仁糖', sector: '医药', base: 22.15, pe: 34.3, floatMv: 33225000000, vpm: 60000, py: 'tongrentang trt 同仁堂 北京同仁堂', sigma: 0.004, drift: 0.00002, beta: 1.3 },
+  { id: '603910', name: '迪士泥', sector: '文创服务', base: 13.27, pe: 29.9, floatMv: 11943000000, vpm: 36000, py: 'dishini dsn 迪士尼 Disney', sigma: 0.0045, drift: 0.00005, beta: 1.38 },
 ];
 
 const BOT_NAMES = ['追高侠', '涨停敢死队', '徐翔的小号', '满仓踏空哥', '关灯吃面', '抄底の王', '杠上开花', '梭哈艺术家'];
@@ -439,7 +480,7 @@ export class MockNet extends EventTarget {
       const sigma = Number.isFinite(d.sigma) ? d.sigma : clamp(0.0009 + 0.021 / Math.sqrt(d.base), 0.0009, 0.0038);
       const pc = round2(d.base);
       this.market.set(d.id, {
-        id: d.id, name: d.name, sector: d.sector, pinyin: d.py,
+        id: d.id, name: d.name, sector: d.sector, pinyin: d.py, market: d.market || 'cn',
         pe: d.pe, floatMv: d.floatMv, lotSize: LOT_SIZE, vpm: d.vpm,
         base: d.base, limitPct, sigma,
         beta: Number.isFinite(d.beta) ? d.beta : 0.60 + this.rnd() * 0.90,
@@ -468,7 +509,7 @@ export class MockNet extends EventTarget {
   metaOf(id) {
     const st = this.market.get(id);
     return {
-      id: st.id, name: st.name, sector: st.sector, pinyin: st.pinyin,
+      id: st.id, name: st.name, sector: st.sector, pinyin: st.pinyin, market: st.market,
       prevClose: st.prevClose, limitUp: st.limitUp, limitDown: st.limitDown,
       lotSize: st.lotSize, pe: st.pe, floatMv: st.floatMv,
     };

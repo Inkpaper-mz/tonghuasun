@@ -8,6 +8,7 @@
 const util = require('./util');
 const advisor = require('./advisor');
 const adminApi = require('./admin');
+const { INTERVAL_MS: RISK_INTERVAL_MS } = require('./risk-monitor');
 const Room = require('./room');
 
 const { WAITING, COUNTDOWN, PLAYING } = Room.STATUS;
@@ -112,12 +113,23 @@ class Net {
   _adminState(now) {
     const rooms = this.lobby.playingRooms();
     const out = { t: 'admin:state', serverTime: now, catalog: adminApi.catalog(),
+      settings: { maxPlayers: this.lobby.roomCapacity(), minCapacity: this.config.ROOM_CAPACITY_MIN,
+        maxCapacity: this.config.ROOM_CAPACITY_MAX, customEvents: true },
       online: this.lobby.playerCount ? this.lobby.playerCount() : 0,
-      rooms: [], indices: [], movers: { up: [], down: [] }, special: [], stocks: [] };
+      rooms: [], indices: [], movers: { up: [], down: [] }, special: [], stocks: [],
+      risk: { intervalSec: RISK_INTERVAL_MS / 1000, rooms: [] } };
     const seen = new Set();
     for (const room of rooms) {
       const mk = room.market;
       if (!mk) continue;
+      const paused = room.paused || room.breakUntil > now;
+      out.risk.rooms.push({
+        roomId: room.id,
+        state: paused ? 'paused' : room.riskReport?.failed ? 'unavailable' : room.riskReport ? 'active' : 'collecting',
+        updatedAt: paused ? null : room.riskReport?.updatedAt ?? null,
+        stocks: paused ? [] : (room.riskReport?.stocks || []).map(row =>
+          mk.getHaltTicksLeft(row.id) > 0 ? { ...row, score: null, action: 'halted', factors: [] } : row),
+      });
       out.rooms.push({
         id: room.id, mode: room.mode, status: room.status,
         players: room.playerCount ? room.playerCount() : (room.seats ? room.seats.size : 0),
@@ -145,7 +157,8 @@ class Net {
           /* ⚠️ getState() 返回的是**快照副本**，上面没有 haltedUntil/floorUntil，
              只有已算好的 halted / floored 布尔与 *TicksLeft。之前读 haltedUntil
              导致控制台里 halted/floor 恒为 false、special 永远空列表。 */
-          rows.push({ id: s.id, name: s.name, sector: s.sector, p: q.p, chg, fair: st.fair,
+          rows.push({ id: s.id, name: s.name, sector: s.sector,
+            pinyin: s.pinyin || '', market: s.market || 'cn', p: q.p, chg, fair: st.fair,
             halted: !!st.halted,
             floor: !!st.floored,
             haltTicksLeft: Number(st.haltTicksLeft) || 0,
@@ -156,13 +169,7 @@ class Net {
         out.movers.up = rows.slice(0, 8);
         out.movers.down = rows.slice(-8).reverse();
         out.special = rows.filter(r => r.halted || r.floor);
-        /* 全量股票清单（61 只，含板块与拼音）：控制台的选股器要靠它才能选中任意一只，
-           否则只能在涨跌榜那 16 只里挑。 */
-        if (typeof mk.getMeta === 'function') {
-          out.stocks = (mk.getMeta() || []).map(m => ({
-            id: m.id, name: m.name, sector: m.sector, pinyin: m.pinyin || '', market: m.market || 'cn',
-          }));
-        }
+        out.stocks = rows;
       }
     }
     return out;
@@ -170,14 +177,15 @@ class Net {
 
   _configPayload() {
     const c = this.config;
+    const maxPlayers = this.lobby.roomCapacity();
     return {
       tickMs: c.TICK_MS,
       virtualDayTicks: c.VIRTUAL_DAY_TICKS,
       secondsPerVirtualMinute: c.SECONDS_PER_VIRTUAL_MINUTE,
       breakSec: c.BREAK_SEC,
-      modes: (c.MODES || []).map(m => ({ id: m.id, name: m.name, maxPlayers: m.maxPlayers })),
-      maxPlayers: Number(c.MAX_PLAYERS) || 30,
-      playerCountOptions: c.PLAYER_COUNT_OPTIONS || [2, 4, 6, 8, 12, 16, 20, 24, 30],
+      modes: (c.MODES || []).map(m => ({ id: m.id, name: m.name, maxPlayers: Math.min(m.maxPlayers, maxPlayers), minPlayers: m.minPlayers })),
+      maxPlayers,
+      playerCountOptions: Array.from({ length: maxPlayers - 1 }, (_, i) => i + 2),
       startCashOptions: (c.START_CASH_OPTIONS || []).slice(),
       fee: Object.assign({}, c.FEE),
       lotSize: c.LOT_SIZE,
@@ -252,8 +260,8 @@ class Net {
       const modes = this.config.MODES || [];
       const mode = modes.find(m => m.id === msg.mode);
       if (!mode) return this._error(sess.conn, 'BAD_REQUEST', '非法的对战模式，可选：1v1 / ffa / team', reqId);
-      const hardMax = Math.min(Number(this.config.MAX_PLAYERS) || 30, mode.maxPlayers);
-      const maxPlayers = util.clamp(Math.round(Number(msg.maxPlayers) || mode.maxPlayers), 2, hardMax);
+      const hardMax = Math.min(this.lobby.roomCapacity(), mode.maxPlayers);
+      const maxPlayers = util.clamp(Math.round(Number(msg.maxPlayers) || hardMax), mode.minPlayers || 2, hardMax);
       const startCash = (this.config.START_CASH_OPTIONS || []).indexOf(Number(msg.startCash)) >= 0
         ? Number(msg.startCash) : this.config.DEFAULT_START_CASH;
       const room = this.lobby.createRoom(p, {
@@ -286,9 +294,9 @@ class Net {
       if (!mode) return this._error(sess.conn, 'BAD_REQUEST', '非法的对战模式，可选：1v1 / ffa / team', reqId);
       /* 人数上限与「AI 补齐」必须透传：以前这里只传模式/资金，
          玩家在大厅选的 30 人 + 关掉 AI 补齐 对快速匹配完全无效。 */
-      const hardMax = Math.min(Number(this.config.MAX_PLAYERS) || 30, mode.maxPlayers);
+      const hardMax = Math.min(this.lobby.roomCapacity(), mode.maxPlayers);
       const wantMax = msg.maxPlayers != null && msg.maxPlayers !== ''
-        ? util.clamp(Math.round(Number(msg.maxPlayers) || mode.maxPlayers), 2, hardMax)
+        ? util.clamp(Math.round(Number(msg.maxPlayers) || hardMax), mode.minPlayers || 2, hardMax)
         : 0;
       const res = this.lobby.quickMatch(p, {
         mode: mode.id,
@@ -414,6 +422,21 @@ class Net {
       this._reply(sess.conn, reqId, this._adminState(Date.now()));
     };
 
+    R['admin:settings'] = (sess, msg, reqId) => {
+      const a = adminKeyOk(msg);
+      if (!a.ok) return this._error(sess.conn, a.code, a.msg, reqId);
+      const cap = msg.maxPlayers;
+      const min = this.config.ROOM_CAPACITY_MIN;
+      const max = this.config.ROOM_CAPACITY_MAX;
+      if (!Number.isInteger(cap) || cap < min || cap > max) {
+        return this._error(sess.conn, 'BAD_REQUEST', `人数上限须为 ${min}–${max} 之间的整数`, reqId);
+      }
+      if (!this.store?.setRoomCapacity(cap)) return this._error(sess.conn, 'SERVER_ERROR', '无法保存服务器设置', reqId);
+      const update = { t: 'server:config', config: this._configPayload() };
+      for (const player of this.lobby.players.values()) this.lobby.sendTo(player, update);
+      this._reply(sess.conn, reqId, this._adminState(Date.now()));
+    };
+
     /* 投放事件 */
     R['admin:event'] = (sess, msg, reqId) => {
       const a = adminKeyOk(msg);
@@ -425,14 +448,16 @@ class Net {
       }
       const rooms = this.lobby.playingRooms();
       const res = adminApi.apply(rooms, msg.eventId, {
-        stockId: msg.stockId, sector: msg.sector, strength: msg.strength, ticks: msg.ticks,
+        stockId: msg.stockId, sector: msg.sector, strength: msg.strength, ticks: msg.ticks, custom: msg.custom,
       });
       if (!res.ok) return this._error(sess.conn, res.code || 'BAD_REQUEST', res.msg || '事件投放失败', reqId);
       sess._lastAdminAt = now;
 
       /* 广播给所有玩家：进资讯流 + 一条系统聊天（对局内的人立刻能看到） */
       const news = res.news;
+      const affected = new Set(res.applied.map(row => row.roomId));
       for (const room of rooms) {
+        if (!affected.has(room.id)) continue;
         try {
           if (room.newsLog) { room.newsLog.unshift(news); if (room.newsLog.length > 60) room.newsLog.length = 60; }
           room.broadcast({ t: 'news', news });

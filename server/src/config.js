@@ -6,7 +6,7 @@
 const path = require('path');
 
 const SERVER_NAME = '同花损';
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 /* ───────── 网络 ───────── */
 const PORT = Number(process.env.THK_PORT || process.env.PORT || 8899);
@@ -31,13 +31,15 @@ const HISTORY_DAYS = 120;          // 开局预生成的历史日 K 根数
 
 /* ───────── 对局 ───────── */
 const START_CASH_OPTIONS = [100000, 1000000, 5000000];
-const MAX_PLAYERS = 30;          // 单个房间人数硬上限
+const MAX_PLAYERS = 30;          // 管理员未设置时，单个新房间的人数上限
+const ROOM_CAPACITY_MIN = 4;     // 保证红蓝团战仍可开局
+const ROOM_CAPACITY_MAX = 100;
 const QUICK_MATCH_FILL = 8;      // 快速匹配/AI 补齐的目标人数（避免一局塞 30 个 AI）
 const PLAYER_COUNT_OPTIONS = [2, 4, 6, 8, 12, 16, 20, 24, 30];   // 客户端「人数上限」下拉项
 const MODES = [
   { id: '1v1', name: '1v1 单挑', maxPlayers: 2, minPlayers: 2 },
-  { id: 'ffa', name: '多人混战', maxPlayers: MAX_PLAYERS, minPlayers: 2 },
-  { id: 'team', name: '红蓝团战', maxPlayers: MAX_PLAYERS, minPlayers: 4 },
+  { id: 'ffa', name: '多人混战', maxPlayers: ROOM_CAPACITY_MAX, minPlayers: 2 },
+  { id: 'team', name: '红蓝团战', maxPlayers: ROOM_CAPACITY_MAX, minPlayers: 4 },
 ];
 const DEFAULT_START_CASH = 1000000;
 const COUNTDOWN_SEC = 3;
@@ -181,6 +183,47 @@ const STOCKS = [
   { id: '600763', name: '红十字医疗', sector: '公共事业', prevClose: 44.20, vol: 0.0038, drift: 4e-05, beta: 1.18, floatShares: 1.1e+09, pe: 37.9, pinyin: 'hongshizi hsz' },
   { id: '600760', name: '心向蓝天航空', sector: '航空制造', prevClose: 38.75, vol: 0.0042, drift: 5e-05, beta: 1.35, floatShares: 1.3e+09, pe: 49.3, pinyin: 'xinxianglantian xxlt' },
   { id: '600160', name: '化世界新材', sector: '新材料', prevClose: 10.55, vol: 0.004, drift: 3e-05, beta: 1.24, floatShares: 2.2e+09, pe: 25.6, pinyin: 'huashijie hsj' },
+
+  // 新增虚构上市公司
+  { id: '600901', name: '恒小集团', sector: '地产', prevClose: 5.86, vol: 0.0058, drift: -3e-05, beta: 1.55, floatShares: 6200000000, pe: 9.4, pinyin: 'hengxiaojituan hxjt' },
+  { id: '300901', name: '乐逝TV', sector: '文体传媒', prevClose: 12.74, vol: 0.006, drift: 4e-05, beta: 1.65, floatShares: 820000000, pe: 42.1, pinyin: 'leshitv lstv' },
+  { id: '603901', name: '王梓憧股份', sector: '商业', prevClose: 23.68, vol: 0.0044, drift: 5e-05, beta: 1.32, floatShares: 1100000000, pe: 30.8, pinyin: 'wangzichong wzc' },
+  { id: '603902', name: '江氏集团', sector: '商贸零售', prevClose: 15.28, vol: 0.0038, drift: 3e-05, beta: 1.16, floatShares: 1800000000, pe: 21.5, pinyin: 'jiangshijituan jsjt' },
+  { id: '601901', name: '工伤银行', sector: '金融', prevClose: 6.42, vol: 0.0023, drift: 2e-05, beta: 0.93, floatShares: 15000000000, pe: 6.8, pinyin: 'gongshangyinhang gsyh' },
+  { id: '601902', name: '大流士资本', sector: '金融', prevClose: 26.15, vol: 0.0041, drift: 4e-05, beta: 1.44, floatShares: 1100000000, pe: 22.7, pinyin: 'daliushiziben dlszb' },
+  { id: '300902', name: 'Link软件', sector: '软件服务', prevClose: 34.8, vol: 0.005, drift: 6e-05, beta: 1.48, floatShares: 960000000, pe: 46.2, pinyin: 'linkruanjian link' },
+  { id: '300903', name: '米蛤油', sector: '游戏', prevClose: 67.25, vol: 0.0057, drift: 9e-05, beta: 1.62, floatShares: 1300000000, pe: 38.5, pinyin: 'mihayou mhy' },
+  { id: 'TAK3', name: 'Take Three', sector: '游戏', market: 'us', limitPct: 0.3, prevClose: 112.4, vol: 0.0054, drift: 8e-05, beta: 1.55, floatShares: 260000000, pe: 31.8, pinyin: 'take three takethree' },
+  { id: '300904', name: '玉璧Ubihard', sector: '游戏', prevClose: 28.92, vol: 0.0051, drift: 4e-05, beta: 1.47, floatShares: 740000000, pe: 29.9, pinyin: 'yubi ubihard yb' },
+  { id: '600902', name: '大米股份', sector: '消费电子', prevClose: 32.64, vol: 0.0046, drift: 6e-05, beta: 1.4, floatShares: 2400000000, pe: 25.3, pinyin: 'damigufen dmgf' },
+  { id: '600903', name: '海行航空', sector: '航空制造', prevClose: 8.46, vol: 0.0039, drift: 2e-05, beta: 1.23, floatShares: 3100000000, pe: 20.6, pinyin: 'haixinghangkong hxhk' },
+  { id: '300905', name: '库罗', sector: '游戏', prevClose: 42.76, vol: 0.0058, drift: 9e-05, beta: 1.65, floatShares: 710000000, pe: 48.0, pinyin: 'kuluo kl' },
+  { id: '601903', name: '九分资本', sector: '金融', prevClose: 18.93, vol: 0.0046, drift: 4e-05, beta: 1.43, floatShares: 860000000, pe: 24.9, pinyin: 'jiufenziben jfzb' },
+  { id: 'XSPC', name: 'Xspace', sector: '航天科技', market: 'us', limitPct: 0.3, prevClose: 86.3, vol: 0.0065, drift: 0.0001, beta: 1.86, floatShares: 470000000, pe: 57.5, pinyin: 'xspace' },
+  { id: 'CORN', name: 'CornHub', sector: '文体传媒', market: 'us', limitPct: 0.3, prevClose: 19.8, vol: 0.0059, drift: 6e-05, beta: 1.58, floatShares: 620000000, pe: 34.4, pinyin: 'cornhub' },
+  { id: '300906', name: '61直播', sector: '文体传媒', prevClose: 11.38, vol: 0.0061, drift: 4e-05, beta: 1.66, floatShares: 830000000, pe: 41.9, pinyin: '61zhibo zb' },
+  { id: '300907', name: '自截挑动', sector: '软件服务', prevClose: 55.46, vol: 0.006, drift: 0.0001, beta: 1.73, floatShares: 920000000, pe: 64.1, pinyin: 'zijietiaodong zjtd' },
+  { id: '603903', name: '春风精灵', sector: '时尚消费', prevClose: 21.58, vol: 0.0046, drift: 5e-05, beta: 1.33, floatShares: 680000000, pe: 33.5, pinyin: 'chunfengjingling cfjl' },
+  { id: '603904', name: '德州烟草', sector: '商贸零售', prevClose: 39.2, vol: 0.0032, drift: 3e-05, beta: 1.06, floatShares: 750000000, pe: 19.6, pinyin: 'dezhouyancao dzyc' },
+  { id: '600904', name: '碧桂圆', sector: '地产', prevClose: 7.24, vol: 0.0041, drift: 0.00002, beta: 1.31, floatShares: 8.30e9, pe: 9.8, pinyin: 'biguiyuan bgy 碧桂园' },
+  { id: '601904', name: '交痛银行', sector: '金融', prevClose: 5.18, vol: 0.0026, drift: 0.00002, beta: 1.09, floatShares: 9.80e9, pe: 7.4, pinyin: 'jiaotongyinhang jtyh 交通银行 交行' },
+  { id: '601905', name: '东方财负', sector: '金融', prevClose: 18.72, vol: 0.0043, drift: 0.00002, beta: 1.34, floatShares: 1.70e9, pe: 19.7, pinyin: 'dongfangcaifu dfcf 东方财富 东财' },
+  { id: '300908', name: '金山半工', sector: '软件服务', prevClose: 26.48, vol: 0.0054, drift: 0.00005, beta: 1.51, floatShares: 0.78e9, pe: 42.3, pinyin: 'jinshanbangong jsbg 金山办公 WPS' },
+  { id: '300909', name: '联响集团', sector: '消费电子', prevClose: 31.75, vol: 0.005, drift: 0.00005, beta: 1.45, floatShares: 1.20e9, pe: 28.4, pinyin: 'lianxiangjituan lxjt 联想集团 联想 Lenovo' },
+  { id: '688901', name: '喂耳股份', sector: '半导体', prevClose: 54.36, vol: 0.0055, drift: 0.00005, beta: 1.52, floatShares: 0.81e9, pe: 49.6, pinyin: 'weiergufen wegf 韦尔股份 韦尔' },
+  { id: '600905', name: '喂来汽车', sector: '新能源', prevClose: 19.26, vol: 0.0048, drift: 0.00005, beta: 1.42, floatShares: 2.00e9, pe: 31.2, pinyin: 'weilaiqiche wlqc 蔚来汽车 蔚来 NIO' },
+  { id: '600906', name: '鲸科能源', sector: '光伏', prevClose: 14.58, vol: 0.0044, drift: 0.00002, beta: 1.36, floatShares: 1.30e9, pe: 22.8, pinyin: 'jingkenengyuan jkny 晶科能源 晶科' },
+  { id: '603905', name: '疼讯游戏', sector: '游戏', prevClose: 28.42, vol: 0.0058, drift: 0.00005, beta: 1.57, floatShares: 0.65e9, pe: 37.6, pinyin: 'tengxunyouxi txyx 腾讯游戏 腾讯 Tencent' },
+  { id: '300910', name: '网抑游戏', sector: '游戏', prevClose: 42.13, vol: 0.0061, drift: 0.00005, beta: 1.61, floatShares: 0.60e9, pe: 48.1, pinyin: 'wangyiyouxi wyyx 网易游戏 网易 NetEase' },
+  { id: '300911', name: '忙果超媒', sector: '文体传媒', prevClose: 16.62, vol: 0.0054, drift: 0.00005, beta: 1.51, floatShares: 0.92e9, pe: 32.5, pinyin: 'mangguochaomei mgcm 芒果超媒 芒果TV' },
+  { id: '603906', name: '顺风速晕', sector: '商贸零售', prevClose: 12.56, vol: 0.0037, drift: 0.00002, beta: 1.25, floatShares: 2.60e9, pe: 17.5, pinyin: 'shunfengsuyun sfsy 顺丰速运 顺丰 SF' },
+  { id: '600907', name: '难方航空', sector: '航空制造', prevClose: 9.9, vol: 0.0039, drift: 0.00002, beta: 1.28, floatShares: 2.70e9, pe: 20.1, pinyin: 'nanfanghangkong nfhk 南方航空 南航 中国南方航空' },
+  { id: '688902', name: '航天磕技', sector: '航天科技', prevClose: 63.45, vol: 0.006, drift: 0.00005, beta: 1.6, floatShares: 0.46e9, pe: 59.4, pinyin: 'hangtiankeji htkj 航天科技 中国航天' },
+  { id: '603907', name: '海底唠', sector: '食品餐饮', prevClose: 24.83, vol: 0.0037, drift: 0.00002, beta: 1.25, floatShares: 0.88e9, pe: 27.8, pinyin: 'haidilao hdl 海底捞' },
+  { id: '603908', name: '可口渴乐', sector: '食品', prevClose: 17.39, vol: 0.0034, drift: 0.00002, beta: 1.21, floatShares: 2.30e9, pe: 20.4, pinyin: 'kekoukele kkkl 可口可乐 Coca-Cola' },
+  { id: '603909', name: '泸州唠窖', sector: '白酒', prevClose: 47.29, vol: 0.0032, drift: 0.00002, beta: 1.18, floatShares: 0.90e9, pe: 25.1, pinyin: 'luzhoulaojiao lzlj 泸州老窖' },
+  { id: '300912', name: '同仁糖', sector: '医药', prevClose: 22.15, vol: 0.004, drift: 0.00002, beta: 1.3, floatShares: 1.50e9, pe: 34.3, pinyin: 'tongrentang trt 同仁堂 北京同仁堂' },
+  { id: '603910', name: '迪士泥', sector: '文创服务', prevClose: 13.27, vol: 0.0045, drift: 0.00005, beta: 1.38, floatShares: 0.90e9, pe: 29.9, pinyin: 'dishini dsn 迪士尼 Disney' },
 ];
 
 /** 代码是否适用 ±20% 涨跌停 */
@@ -219,7 +262,7 @@ module.exports = {
   PORT, HOST, DATA_FILE, CLIENT_DIR, ADMIN_KEY,
   TICK_MS, SECONDS_PER_VIRTUAL_MINUTE, VIRTUAL_MINUTE_TICKS, VIRTUAL_DAY_TICKS, BREAK_SEC, OPEN_AUCTION_TICKS, HISTORY_DAYS,
   START_CASH_OPTIONS, MODES,
-  MAX_PLAYERS, QUICK_MATCH_FILL, PLAYER_COUNT_OPTIONS,
+  MAX_PLAYERS, ROOM_CAPACITY_MIN, ROOM_CAPACITY_MAX, QUICK_MATCH_FILL, PLAYER_COUNT_OPTIONS,
   DEFAULT_START_CASH,
   COUNTDOWN_SEC, QUICK_MATCH_WAIT_MS, RECONNECT_GRACE_MS, ACCOUNT_PUSH_EVERY,
   LOT_SIZE, LIMIT_PCT, LIMIT_PCT_20, FEE,

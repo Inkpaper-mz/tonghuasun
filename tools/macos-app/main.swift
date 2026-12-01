@@ -7,6 +7,43 @@ let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionS
 private func money(_ value: Double) -> String { String(format: "%.2f", value) }
 private func pct(_ value: Double) -> String { String(format: "%+.2f%%", value * 100) }
 private func movement(_ value: Double) -> Color { value > 0 ? .red : value < 0 ? .green : .secondary }
+
+private struct BuyFees {
+    let commissionRate: Double
+    let minimumCommission: Double
+    let transferRate: Double
+
+    init(config: Packet) {
+        let fee = config.object("fee")
+        commissionRate = fee["commissionRate"] as? Double ?? 0.00025
+        minimumCommission = fee["commissionMin"] as? Double ?? 5
+        transferRate = fee["transferFee"] as? Double ?? 0.00001
+    }
+
+    func cost(price: Double, quantity: Int) -> Double {
+        let amount = orderCents(orderCents(price) * Double(quantity))
+        let fee = orderCents(max(amount * commissionRate, minimumCommission) + amount * transferRate)
+        return orderCents(amount + fee)
+    }
+}
+
+// Match the matching engine's cent rounding for positive order amounts.
+private func orderCents(_ value: Double) -> Double { (value * 100 + 0.5).rounded(.down) / 100 }
+
+private func affordableOrderQuantity(cash: Double, price: Double, lot: Int, fees: BuyFees) -> Int {
+    guard cash.isFinite, cash > 0, price.isFinite, price > 0, lot > 0 else { return 0 }
+    let lotCost = orderCents(price) * Double(lot)
+    let upper = (cash / lotCost).rounded(.down)
+    guard upper.isFinite, upper >= 1, upper < Double(Int.max / lot) else { return 0 }
+    var low = 0
+    var high = Int(upper)
+    while low < high {
+        let mid = low + (high - low + 1) / 2
+        if fees.cost(price: price, quantity: mid * lot) <= cash + 1e-9 { low = mid }
+        else { high = mid - 1 }
+    }
+    return low * lot
+}
 private let modes = ["1v1": "单挑", "ffa": "多人混战", "team": "红蓝团战"]
 private let terminalBlue = Color(red: 0.12, green: 0.29, blue: 0.48)
 private let terminalNavy = Color(red: 0.07, green: 0.17, blue: 0.31)
@@ -54,7 +91,6 @@ struct Panel<Content: View>: View {
 
 struct GameView: View {
     @ObservedObject var game: GameSession
-    @State private var showAdmin = false
     @State private var confirmLeave = false
     @AppStorage("terminalDark") private var terminalDark = false
 
@@ -70,7 +106,6 @@ struct GameView: View {
                 if game.page != .login {
                     Text(game.player.text("nick") + " · " + game.player.text("tier"))
                         .foregroundColor(.white.opacity(0.85))
-                    Button("运维控制台") { showAdmin = true }.buttonStyle(.plain).disabled(!game.connected)
                     Button(game.page == .trade ? "弃赛" : "退出登录") {
                         if game.page == .trade { confirmLeave = true }
                         else { game.logout() }
@@ -103,7 +138,6 @@ struct GameView: View {
         }
         .background(Color(nsColor: .windowBackgroundColor))
         .preferredColorScheme(terminalDark ? .dark : .light)
-        .sheet(isPresented: $showAdmin) { AdminView(game: game) }
         .alert("确认弃赛？", isPresented: $confirmLeave) {
             Button("弃赛", role: .destructive) { game.send("room:leave") }
             Button("继续对局", role: .cancel) {}
@@ -139,7 +173,7 @@ struct GameView: View {
 struct LobbyView: View {
     @ObservedObject var game: GameSession
     @State private var mode = "ffa"
-    @State private var capacity = 8
+    @State private var capacity = "8"
     @State private var cash = 1_000_000
     @State private var bots = true
     @State private var chatText = ""
@@ -151,6 +185,14 @@ struct LobbyView: View {
     }
     private var canStart: Bool { game.room.text("status") == "waiting" && game.connected }
     private var cashOptions: [Int] { game.config["startCashOptions"] as? [Int] ?? [100_000, 1_000_000, 5_000_000] }
+    private var minimumCapacity: Int { mode == "team" ? 4 : 2 }
+    private var maximumCapacity: Int { game.config["maxPlayers"] as? Int ?? 30 }
+    private var requestedCapacity: Int? {
+        if mode == "1v1" { return 2 }
+        guard let count = Int(capacity.trimmingCharacters(in: .whitespaces)),
+              count >= minimumCapacity, count <= maximumCapacity else { return nil }
+        return count
+    }
 
     var body: some View {
         ScrollView {
@@ -174,10 +216,10 @@ struct LobbyView: View {
                 Text("红蓝团战").tag("team")
             }
             if mode != "1v1" {
-                Picker("人数上限", selection: $capacity) {
-                    ForEach(game.config["playerCountOptions"] as? [Int] ?? [2, 4, 6, 8, 12, 16, 20, 24, 30], id: \.self) {
-                        Text("\($0) 人").tag($0)
-                    }
+                HStack {
+                    Text("人数上限")
+                    TextField("人数上限", text: $capacity).textFieldStyle(.roundedBorder).frame(width: 65)
+                    Text("\(minimumCapacity)–\(maximumCapacity) 人").foregroundColor(.secondary)
                 }
             }
             Picker("初始资金", selection: $cash) {
@@ -187,13 +229,14 @@ struct LobbyView: View {
             HStack {
                 Button("快速匹配") { create("room:quick") }.buttonStyle(.borderedProminent)
                 Button("创建房间") { create("room:create") }
-            }.disabled(!game.connected)
+            }.disabled(!game.connected || requestedCapacity == nil)
         }
     }
 
     private func create(_ message: String) {
+        guard let count = requestedCapacity else { return }
         game.send(message, [
-            "mode": mode, "maxPlayers": mode == "1v1" ? 2 : max(capacity, mode == "team" ? 4 : 2),
+            "mode": mode, "maxPlayers": count,
             "startCash": cash, "fillBots": bots,
         ])
     }
@@ -265,25 +308,72 @@ struct LobbyView: View {
     }
 
     private var chat: some View {
-        Panel("房间聊天") { ChatView(game: game, draft: $chatText) }
+        Panel("房间聊天") { ChatView(game: game, draft: $chatText).frame(height: 240) }
+    }
+}
+
+private struct ChatScrollPosition: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
     }
 }
 
 struct ChatView: View {
     @ObservedObject var game: GameSession
     @Binding var draft: String
+    @State private var followsLatest = true
+    @Namespace private var messageArea
+    private let bottom = "聊天记录末尾"
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 7) {
-                PacketRows(items: game.chat) { _, message in
-                    Text("\(message.text("nick", "系统"))：\(message.text("text"))").textSelection(.enabled)
+        VStack(spacing: 0) {
+            GeometryReader { viewport in
+                ScrollViewReader { reader in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if game.chat.isEmpty {
+                                Text("暂无消息").foregroundColor(.secondary)
+                            }
+                            ForEach(game.chat) { message in
+                                (Text(message.nickname + "：").fontWeight(.semibold) + Text(message.text))
+                                    .foregroundColor(message.isSystem ? .secondary : .primary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            Color.clear.frame(height: 1)
+                                .id(bottom)
+                                .background(GeometryReader { marker in
+                                    Color.clear.preference(key: ChatScrollPosition.self,
+                                        value: marker.frame(in: .named(messageArea)).maxY)
+                                })
+                        }
+                        .padding(.horizontal, 8).padding(.top, 6)
+                        .frame(width: viewport.size.width, alignment: .leading)
+                    }
+                    .coordinateSpace(name: messageArea)
+                    .onPreferenceChange(ChatScrollPosition.self) { end in
+                        if let end { followsLatest = end <= viewport.size.height + 10 }
+                    }
+                    .onAppear { reader.scrollTo(bottom, anchor: .bottom) }
+                    .onChange(of: game.chat.last?.id) { _ in
+                        if followsLatest { reader.scrollTo(bottom, anchor: .bottom) }
+                    }
+                    .onChange(of: viewport.size) { _ in
+                        if followsLatest { reader.scrollTo(bottom, anchor: .bottom) }
+                    }
                 }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-        }.frame(minHeight: 90, maxHeight: 240)
-        HStack {
-            TextField("发送消息", text: $draft).onSubmit(send)
-            Button("发送", action: send).disabled(!game.connected || draft.isEmpty)
+            }
+            Divider()
+            HStack(spacing: 8) {
+                TextField("发送消息", text: $draft).textFieldStyle(.roundedBorder).onSubmit(send)
+                Button("发送", action: send).disabled(!game.connected || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(7).fixedSize(horizontal: false, vertical: true)
+            .background(terminalPaper)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func send() {
@@ -300,6 +390,7 @@ struct TradeView: View {
     @State private var search = ""
     @State private var onlyFavorites = false
     @State private var marketFilter = ""
+    @State private var sectorFilter = ""
     @State private var sortKey = "涨幅"
     @State private var showTools = false
     @State private var actionTitle = ""
@@ -322,15 +413,48 @@ struct TradeView: View {
     @State private var orderType = "limit"
     @State private var price = ""
     @State private var quantity = ""
-    @State private var tab = "持仓"
+    @State private var quantityFraction: Double?
+    @State private var tab: AccountTab = .positions
     @State private var draft = ""
     @State private var showAdvice = false
     @State private var newsPopup: Packet = [:]
-    @StateObject private var portfolioWindow = PortfolioWindow()
+    @StateObject private var accountWindows = AccountWindows()
+    @State private var purchaseSector = ""
+
+    private let tabWidth: CGFloat = 65
+    private let tabHeight: CGFloat = 25
+    private let tabBarSpace = "账户标签栏"
 
     private var stock: Packet { game.stocks.first { $0.text("id") == stockID } ?? [:] }
     private var quote: Packet { game.quotes[stockID] ?? [:] }
     private var halted: Bool { quote.flag("halted") }
+    private var lotSize: Int { max(1, stock["lotSize"] as? Int ?? game.config["lotSize"] as? Int ?? 100) }
+    private var availableCash: Double { game.account["available"] as? Double ?? game.account.number("cash") }
+    private var sellable: Int {
+        max(0, game.account.rows("positions").first { $0.text("i") == stockID }?.int("avail") ?? 0)
+    }
+    private var defaultLimitPrice: Double {
+        quote.points(side == "buy" ? "s" : "b").first?.first ?? last
+    }
+    private var enteredLimitPrice: Double {
+        let input = price.trimmingCharacters(in: .whitespaces)
+        return input.isEmpty ? defaultLimitPrice : Double(input) ?? 0
+    }
+    private var reservationPrice: Double {
+        if orderType == "limit" { return enteredLimitPrice }
+        let upperLimit = quote.number("limitUp")
+        return upperLimit > 0 ? upperLimit : stock.number("limitUp")
+    }
+    private var maxBuyQuantity: Int {
+        return affordableOrderQuantity(cash: availableCash, price: reservationPrice, lot: lotSize,
+                                       fees: BuyFees(config: game.config))
+    }
+    private var orderQuantity: String {
+        guard let fraction = quantityFraction else { return quantity }
+        let maximum = side == "sell" ? sellable : maxBuyQuantity
+        if fraction == 1 { return String(maximum) }
+        return String(Int((Double(maximum) * fraction / Double(lotSize)).rounded(.down)) * lotSize)
+    }
     private var latestHeadline: Packet {
         game.news.first { $0.text("level") == "hot" || $0.flag("admin") } ?? [:]
     }
@@ -340,6 +464,7 @@ struct TradeView: View {
             let text = [row.text("id"), row.text("name"), row.text("sector"), row.text("pinyin")].joined(separator: " ")
             return (!onlyFavorites || isFavorite(row.text("id"))) &&
                 (marketFilter.isEmpty || marketFilter == row.text("market")) &&
+                (sectorFilter.isEmpty || sectorFilter == row.text("sector")) &&
                 (search.isEmpty || text.localizedCaseInsensitiveContains(search))
         }.sorted { a, b in
             let aID = a.text("id"), bID = b.text("id")
@@ -364,7 +489,7 @@ struct TradeView: View {
                     }.frame(minWidth: 210, idealWidth: 224, maxWidth: 246)
                 }
                 .frame(minHeight: 376, idealHeight: 490)
-                account.frame(minHeight: 142, idealHeight: 186)
+                account.frame(minHeight: 160, idealHeight: 186)
             }
             Divider()
             HStack(spacing: 13) {
@@ -402,14 +527,14 @@ struct TradeView: View {
             Button("确认", role: .destructive) { runPending() }
             Button("取消", role: .cancel) { pendingCommands = [] }
         } message: { Text(actionDetail) }
-        .onDisappear { batchTask?.cancel(); portfolioWindow.close() }
+        .onDisappear { batchTask?.cancel(); accountWindows.closeAll() }
     }
 
     private var newsBanner: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "bell.badge").foregroundColor(.orange).accessibilityHidden(true)
             Button {
-                tab = "资讯"
+                activate(.news)
                 newsPopup = [:]
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -434,17 +559,16 @@ struct TradeView: View {
         HStack(spacing: 7) {
             Button("买入") { focusOrder("buy") }.foregroundColor(.red).keyboardShortcut(KeyEquivalent("\u{F704}"), modifiers: [])
             Button("卖出") { focusOrder("sell") }.foregroundColor(.green).keyboardShortcut(KeyEquivalent("\u{F705}"), modifiers: [])
-            Button("撤单") { tab = "委托" }.keyboardShortcut(KeyEquivalent("\u{F706}"), modifiers: [])
+            Button("撤单") { activate(.orders) }.keyboardShortcut(KeyEquivalent("\u{F706}"), modifiers: [])
             Divider().frame(height: 15)
-            Button("持仓") { tab = "持仓" }.keyboardShortcut(KeyEquivalent("\u{F707}"), modifiers: [])
-            Button("委托") { tab = "委托" }.keyboardShortcut(KeyEquivalent("\u{F708}"), modifiers: [])
-            Button("成交") { tab = "成交" }.keyboardShortcut(KeyEquivalent("\u{F709}"), modifiers: [])
-            Button("排行") { tab = "排行" }
-            Button("资讯") { tab = "资讯" }
-            Menu("批量操作") {
-                Button("全部撤单", action: cancelAll)
-                Button("卖出可用模拟持仓", action: flatten)
-            }.disabled(!game.connected)
+            Button("持仓") { activate(.positions) }.keyboardShortcut(KeyEquivalent("\u{F707}"), modifiers: [])
+            Button("委托") { activate(.orders) }.keyboardShortcut(KeyEquivalent("\u{F708}"), modifiers: [])
+            Button("成交") { activate(.trades) }.keyboardShortcut(KeyEquivalent("\u{F709}"), modifiers: [])
+            Button("排行") { activate(.ranking) }
+            Button("资讯") { activate(.news) }
+            Button("全部撤单", action: cancelAll).disabled(!game.connected)
+            Button("一键清仓", action: flatten).disabled(!game.connected)
+                .help("以市价卖出本局所有股票的可卖持仓")
             Button("设置 / 工具") { showTools = true }
             Button("搜索") { focusField = .search }.keyboardShortcut("k")
             Divider().frame(height: 15)
@@ -482,6 +606,17 @@ struct TradeView: View {
                 Picker("排序", selection: $sortKey) {
                     ForEach(["涨幅", "代码", "现价", "成交量", "换手率", "涨速", "量比"], id: \.self) { Text($0) }
                 }
+            }.padding(.horizontal, 5).padding(.bottom, 4)
+            HStack(spacing: 4) {
+                Picker("板块", selection: $sectorFilter) {
+                    Text("全部板块").tag("")
+                    ForEach(tradingSectors(game.stocks), id: \.self) { Text($0) }
+                }
+                Button("买板块") {
+                    purchaseSector = sectorFilter
+                    activate(.sectorBuy)
+                }
+                .disabled(sectorFilter.isEmpty)
             }.padding(.horizontal, 5).padding(.bottom, 4)
             HStack(spacing: 4) {
                 Text("☆").frame(width: 16)
@@ -562,8 +697,9 @@ struct TradeView: View {
         stockID = id
         candleWindow.offset = 0
         intradayWindow.offset = 0
-        let last = (game.quotes[id] ?? [:]).number("p")
-        price = last > 0 ? money(last) : ""
+        price = ""
+        quantity = ""
+        quantityFraction = side == "sell" ? 1 : nil
         requestChart()
     }
 
@@ -668,7 +804,7 @@ struct TradeView: View {
 
     private var orderEntry: some View {
         Panel("模拟委托") {
-            Picker("方向", selection: $side) {
+            Picker("方向", selection: Binding(get: { side }, set: setOrderSide)) {
                 Text("买入").tag("buy")
                 Text("卖出").tag("sell")
             }.pickerStyle(.segmented)
@@ -679,7 +815,8 @@ struct TradeView: View {
             if orderType == "limit" {
                 HStack {
                     Text("价格")
-                    TextField("限价（元）", text: $price).accessibilityLabel("限价（元）").focused($focusField, equals: .price)
+                    TextField(defaultLimitPrice > 0 ? money(defaultLimitPrice) : "限价（元）", text: $price)
+                        .accessibilityLabel("限价（元）").focused($focusField, equals: .price)
                 }
                 HStack(spacing: 3) {
                     ForEach(["涨停", "跌停", "买一", "卖一"], id: \.self) { selection in
@@ -689,14 +826,24 @@ struct TradeView: View {
             }
             HStack {
                 Text("数量")
-                TextField("数量（股）", text: $quantity).accessibilityLabel("数量（股）").focused($focusField, equals: .quantity)
+                TextField("数量（股）", text: Binding(get: { orderQuantity }, set: {
+                    quantity = $0
+                    quantityFraction = nil
+                })).accessibilityLabel("数量（股）").focused($focusField, equals: .quantity)
             }
             HStack(spacing: 3) {
                 ForEach(["1/4", "1/3", "1/2", "全部"], id: \.self) { label in
-                    Button(label) { fillQuantity(["1/4": 0.25, "1/3": 1.0 / 3, "1/2": 0.5, "全部": 1][label] ?? 1) }
+                    Button(label) {
+                        if side == "buy", orderType == "limit", price.trimmingCharacters(in: .whitespaces).isEmpty,
+                           defaultLimitPrice > 0 {
+                            price = money(defaultLimitPrice)
+                        }
+                        quantityFraction = ["1/4": 0.25, "1/3": 1.0 / 3, "1/2": 0.5, "全部": 1][label]
+                    }
                 }
             }
-            Text("可用资金 \(money(game.account.number("available")))")
+            Text(side == "sell" ? "可卖 \(sellable.formatted()) 股"
+                : "可用资金 \(money(availableCash)) · 最多可买 \(maxBuyQuantity.formatted()) 股")
                 .font(.caption).foregroundColor(.secondary)
             Button(action: placeOrder) {
                 Text(halted ? "停牌中 · 暂停委托" : side == "buy" ? "提交模拟买单" : "提交模拟卖单")
@@ -709,14 +856,24 @@ struct TradeView: View {
 
     private func placeOrder() {
         guard game.connected, !stockID.isEmpty, !halted else { return }
-        let lot = max(1, stock.int("lotSize"))
-        guard let qty = Int(quantity), qty > 0, qty % lot == 0 else {
-            game.failure = "数量须为 \(lot) 股的整数倍。"; return
+        guard let qty = Int(orderQuantity.trimmingCharacters(in: .whitespaces)), qty > 0 else {
+            game.failure = side == "sell" && sellable == 0 ? "当前可卖 0 股。请查看持仓和 T+1 解锁状态。" : "请输入大于零的委托数量。"
+            return
+        }
+        guard qty % lotSize == 0 || (side == "sell" && qty == sellable) else {
+            game.failure = "数量须为 \(lotSize) 股的整数倍，卖出全部可卖持仓时可包含零股。"; return
+        }
+        if side == "sell" && qty > sellable {
+            game.failure = "当前可卖 \(sellable.formatted()) 股。"; return
         }
         var order: Packet = ["stockId": stockID, "side": side, "type": orderType, "qty": qty]
         if orderType == "limit" {
-            guard let p = Double(price), p.isFinite, p > 0 else { game.failure = "请输入大于零的价格。"; return }
+            let p = enteredLimitPrice
+            guard p.isFinite, p > 0 else { game.failure = "请输入大于零的价格。"; return }
             order["price"] = p
+        }
+        if side == "buy" && qty > maxBuyQuantity {
+            game.failure = "当前最多可买 \(maxBuyQuantity.formatted()) 股（已计入手续费）。"; return
         }
         if confirmOrder {
             prepare("确认模拟委托", "\(stock.text("name")) · \(side == "buy" ? "买入" : "卖出") \(qty) 股", [("order:place", order)])
@@ -724,25 +881,24 @@ struct TradeView: View {
     }
 
     private func focusOrder(_ selection: String) {
-        side = selection
+        setOrderSide(selection)
         focusField = orderType == "limit" ? .price : .quantity
+    }
+
+    private func setOrderSide(_ selection: String) {
+        if side != selection {
+            side = selection
+            price = ""
+            quantity = ""
+            quantityFraction = nil
+        }
+        if selection == "sell" { quantityFraction = 1 }
     }
 
     private func fillPrice(_ selection: String) {
         let options: [String: Double] = ["涨停": quote.number("limitUp"), "跌停": quote.number("limitDown"),
                        "买一": quote.points("b").first?.first ?? 0, "卖一": quote.points("s").first?.first ?? 0]
         if let p = options[selection], p > 0 { price = money(p) }
-    }
-
-    private func fillQuantity(_ fraction: Double) {
-        let lot = max(1, stock.int("lotSize"))
-        let position = game.account.rows("positions").first { $0.text("i") == stockID } ?? [:]
-        let p = orderType == "limit" ? Double(price) ?? 0 : last
-        let possible = side == "sell" ? position.number("avail") : p > 0 ? game.account.number("available") / (p * 1.002) : 0
-        let proposed = (possible * fraction / Double(lot)).rounded(.down)
-        if proposed.isFinite && proposed >= 0 && proposed < Double(Int.max / lot) {
-            quantity = String(Int(proposed) * lot)
-        }
     }
 
     private var tradeTape: some View {
@@ -777,17 +933,31 @@ struct TradeView: View {
 
     private func flatten() {
         let positions = game.account.rows("positions").filter { $0.int("avail") > 0 }
-        prepare("批量卖出模拟持仓", "对 \(positions.count) 只虚构股票提交可卖数量的市价委托。仍以模拟撮合及 T+1 为准。",
+        guard !positions.isEmpty else {
+            game.failure = "当前没有可卖的模拟持仓。当天买入的持仓会在下一个虚拟交易日解锁。"
+            return
+        }
+        let shares = positions.reduce(0) { $0 + $1.int("avail") }
+        prepare("确认一键清仓", "以市价卖出本局 \(positions.count) 只股票的可卖持仓，共 \(shares.formatted()) 股。实际成交以模拟撮合结果为准。",
                 positions.map { ("order:place", ["stockId": $0.text("i"), "side": "sell", "type": "market", "qty": $0.int("avail")]) })
     }
 
     private func runPending() {
         let commands = pendingCommands
         pendingCommands = []
+        sendBatch(commands)
+    }
+
+    private func sendBatch(_ commands: [(String, Packet)]) {
+        guard batchTask == nil else {
+            game.failure = "上一批模拟指令仍在发送。"
+            return
+        }
+        let matchID = game.match.text("id")
         batchTask = Task { @MainActor in
             defer { batchTask = nil }
             for (type, packet) in commands {
-                guard !Task.isCancelled, game.connected, game.page == .trade else { return }
+                guard !Task.isCancelled, game.connected, game.page == .trade, game.match.text("id") == matchID else { return }
                 game.send(type, packet)
                 try? await Task.sleep(nanoseconds: 80_000_000)
             }
@@ -859,78 +1029,70 @@ struct TradeView: View {
             HStack(spacing: 8) {
                 Text("模拟账户").fontWeight(.semibold)
                 Spacer()
-                Picker("详情", selection: $tab) {
-                    ForEach(["持仓", "委托", "成交", "收益", "排行", "资讯", "聊天"], id: \.self) { Text($0) }
-                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 355)
-                Button {
-                    portfolioWindow.show(game: game, tab: tab == "收益" ? .returns : .positions)
-                } label: {
-                    Image(systemName: "arrow.up.right.square")
-                        .padding(4).contentShape(Rectangle())
+                HStack(spacing: 0) {
+                    ForEach(AccountTab.allCases, id: \.self) { accountTab($0) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("在独立窗口打开持仓与收益")
-                .help("点击或拖出持仓与收益窗口")
-                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { _ in
-                    portfolioWindow.show(game: game, tab: tab == "收益" ? .returns : .positions,
-                                         near: NSEvent.mouseLocation)
-                })
+                .coordinateSpace(name: tabBarSpace)
             }.padding(.horizontal, 8).frame(height: 30).background(terminalHeader)
             Divider()
-            if tab == "持仓" || tab == "收益" {
-                PortfolioView(snapshot: game.account, tab: tab == "收益" ? .returns : .positions, select: select)
+            if accountWindows.openTabs.count == AccountTab.allCases.count {
+                Text("点击标签可切换到对应的独立窗口")
+                    .foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                accountActivity
+                AccountTabContent(game: game, tab: tab, draft: $draft, purchaseSector: $purchaseSector,
+                                  submitBatch: sendBatch, select: select)
             }
         }.background(terminalPaper)
     }
 
-    private var accountActivity: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                switch tab {
-                case "委托":
-                    dataRows(game.account.rows("orders")) { row in
-                        Text("\(row.text("i")) · \(row.text("side") == "buy" ? "买入" : "卖出") \(row.int("qty")) 股")
-                        Spacer()
-                        let state = row.text("status")
-                        Text(["open": "挂单中", "partial": "部分成交", "filled": "已成交", "canceled": "已撤单", "rejected": "已拒绝"][state] ?? state)
-                        if ["open", "partial"].contains(state) {
-                            Button("撤单") { game.send("order:cancel", ["orderId": row.text("id")]) }.disabled(!game.connected)
-                        }
-                    }
-                case "成交":
-                    dataRows(game.account.rows("trades")) { row in
-                        Text("\(row.text("name", row.text("i"))) · \(row.int("qty")) 股 @ \(money(row.number("price")))")
-                        Spacer()
-                        Text("费用 \(money(row.number("fee")))")
-                    }
-                case "排行":
-                    dataRows(game.ranking) { row in
-                        Text(row.text("nick"))
-                        Spacer()
-                        Text(money(row.number("assets")))
-                        Text(pct(row.number("returnPct"))).foregroundColor(movement(row.number("returnPct")))
-                    }
-                case "资讯":
-                    dataRows(game.news) { row in
-                        DisclosureGroup(row.text("title")) { Text(row.text("body")).foregroundColor(.secondary) }
-                    }
-                default:
-                    ChatView(game: game, draft: $draft)
-                }
-            }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
+    private func accountTab(_ item: AccountTab) -> some View {
+        let detached = accountWindows.openTabs.contains(item)
+        let selected = tab == item && !detached
+        return Button { activate(item) } label: {
+            HStack(spacing: 2) {
+                Text(item.rawValue)
+                if detached { Image(systemName: "arrow.up.right").font(.system(size: 7)) }
+            }
+            .frame(width: tabWidth, height: tabHeight)
+            .background(selected ? terminalPaper : Color.clear)
+            .overlay(alignment: .bottom) {
+                if selected { Rectangle().fill(Color.accentColor).frame(height: 2) }
+            }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(item.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(detached ? "独立窗口" : "")
+        .help(detached ? "切换到\(item.rawValue)窗口" : "将\(item.rawValue)标签拖出可打开独立窗口")
+        .contextMenu {
+            if detached {
+                Button("移回主窗口") { accountWindows.close(item); tab = item }
+            } else {
+                Button("在独立窗口打开") { detach(item) }
+            }
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .named(tabBarSpace)).onEnded { drag in
+            let tabBounds = CGRect(x: 0, y: 0, width: tabWidth * CGFloat(AccountTab.allCases.count), height: tabHeight)
+            guard !tabBounds.insetBy(dx: -10, dy: -10).contains(drag.location) else { return }
+            detach(item, near: NSEvent.mouseLocation)
+        })
     }
 
-    private func dataRows<Content: View>(_ rows: [Packet], @ViewBuilder content: @escaping (Packet) -> Content) -> some View {
-        VStack(alignment: .leading) {
-            if rows.isEmpty { Text("暂无数据").foregroundColor(.secondary) }
-            PacketRows(items: rows) { index, row in
-                HStack { content(row) }.padding(.horizontal, 4).padding(.vertical, 3)
-                    .frame(minHeight: 21).background(index.isMultiple(of: 2) ? Color.clear : terminalStripe)
-                Divider()
-            }
+    private func activate(_ item: AccountTab) {
+        if !accountWindows.focus(item) { tab = item }
+    }
+
+    private func detach(_ item: AccountTab, near point: NSPoint? = nil) {
+        let selection = $tab
+        let mainWindow = NSApp.keyWindow
+        accountWindows.show(item, game: game, draft: $draft, purchaseSector: $purchaseSector,
+                            submitBatch: sendBatch, near: point) { [weak mainWindow] in
+            selection.wrappedValue = item
+            mainWindow?.makeKeyAndOrderFront(nil)
+        }
+        if item == tab, let next = AccountTab.allCases.first(where: { !accountWindows.openTabs.contains($0) }) {
+            tab = next
         }
     }
 
@@ -962,11 +1124,232 @@ struct TradeView: View {
     }
 }
 
-private enum PortfolioTab: String, CaseIterable { case positions = "持仓", returns = "收益与资金" }
+private enum AccountTab: String, CaseIterable {
+    case positions = "持仓", orders = "委托", trades = "成交", returns = "收益"
+    case sectorBuy = "板块买入", ranking = "排行", news = "资讯", chat = "聊天"
+
+    var isPortfolio: Bool { self == .positions || self == .returns }
+}
+
+private func tradingSectors(_ stocks: [Packet]) -> [String] {
+    Set(stocks.map { $0.text("sector") }.filter { !$0.isEmpty })
+        .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+}
+
+private struct SectorOrder: Identifiable {
+    let id: String
+    let name: String
+    let price: Double
+    let quantity: Int
+    let cost: Double
+    let excludedReason: String?
+}
+
+private func sectorOrders(stocks: [Packet], quotes: [String: Packet], sector: String,
+                          budget: Double, config: Packet) -> [SectorOrder] {
+    guard !sector.isEmpty else { return [] }
+    let fees = BuyFees(config: config)
+    let members = stocks.filter { $0.text("sector") == sector }.sorted { $0.text("id") < $1.text("id") }
+    let pricedMembers = members.map { stock in
+        let quote = quotes[stock.text("id")] ?? [:]
+        let ask = quote.points("s").first?.first ?? 0
+        let upper = quote.number("limitUp")
+        let lower = quote.number("limitDown")
+        let excluded: String? = quote.flag("halted") ? "停牌" :
+            (!ask.isFinite || ask <= 0 || (upper > 0 && ask > upper) || (lower > 0 && ask < lower)) ? "暂无有效卖一" : nil
+        return (stock: stock, ask: ask, excluded: excluded)
+    }
+    let eligible = pricedMembers.filter { $0.excluded == nil }.count
+    let allocation = eligible > 0 ? budget / Double(eligible) : 0
+    return pricedMembers.map { member in
+        let id = member.stock.text("id")
+        let lot = max(1, member.stock["lotSize"] as? Int ?? config["lotSize"] as? Int ?? 100)
+        let quantity = member.excluded == nil ? affordableOrderQuantity(cash: allocation, price: member.ask,
+                                                                        lot: lot, fees: fees) : 0
+        let reason = member.excluded ?? (quantity == 0 ? "分配金额不足一手" : nil)
+        return SectorOrder(id: id, name: member.stock.text("name", id), price: member.ask,
+                           quantity: quantity, cost: quantity > 0 ? fees.cost(price: member.ask, quantity: quantity) : 0,
+                           excludedReason: reason)
+    }
+}
+
+private struct SectorPurchaseView: View {
+    @ObservedObject var game: GameSession
+    @Binding var sector: String
+    let submitBatch: ([(String, Packet)]) -> Void
+    @State private var budget = ""
+    @State private var preview: [SectorOrder] = []
+    @State private var previewMatch = ""
+    @State private var confirming = false
+    @State private var issue = ""
+
+    private var cash: Double { game.account["available"] as? Double ?? game.account.number("cash") }
+    private var enteredBudget: Double { Double(budget.trimmingCharacters(in: .whitespaces)) ?? 0 }
+    private var meetsBudget: Bool { enteredBudget.isFinite && enteredBudget > 0 && enteredBudget <= cash + 1e-9 }
+    private var canTrade: Bool { game.connected && game.page == .trade && game.marketStatus.isEmpty }
+    private var plans: [SectorOrder] { preview.filter { $0.quantity > 0 } }
+    private var total: Double { orderCents(plans.reduce(0) { $0 + $1.cost }) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 9) {
+                Picker("板块", selection: $sector) {
+                    Text("选择板块").tag("")
+                    ForEach(tradingSectors(game.stocks), id: \.self) { Text($0) }
+                }.frame(width: 172)
+                TextField("模拟预算（元）", text: $budget).textFieldStyle(.roundedBorder).frame(width: 115)
+                    .accessibilityLabel("模拟预算（元）")
+                Button("全部预算") { budget = money(cash) }.disabled(cash <= 0)
+                Button("预览委托") { makePreview() }.disabled(!meetsBudget || sector.isEmpty || !canTrade)
+                Button("确认买入") { confirming = true }.disabled(plans.isEmpty || !canTrade)
+                Spacer(minLength: 0)
+            }
+            Text("可用虚拟资金 \(money(cash)) 元 · 可交易成分股等额分配，按卖一价计算整手与费用。")
+                .font(.caption).foregroundColor(.secondary).lineLimit(2)
+            if !issue.isEmpty { Text(issue).font(.caption).foregroundColor(.orange) }
+            if !preview.isEmpty {
+                Text("\(plans.count)/\(preview.count) 只可提交 · 预计冻结 \(money(total)) 元 · 未分配 \(money(max(0, enteredBudget - total))) 元")
+                    .font(.caption.monospacedDigit())
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(preview) { row in
+                            HStack(spacing: 12) {
+                                Text(row.name + "  " + row.id).frame(maxWidth: .infinity, alignment: .leading)
+                                if let reason = row.excludedReason {
+                                    Text(reason).foregroundColor(.secondary)
+                                } else {
+                                    Text("\(money(row.price)) 元 × \(row.quantity.formatted()) 股")
+                                    Text("\(money(row.cost)) 元").frame(width: 95, alignment: .trailing)
+                                }
+                            }.monospacedDigit().padding(.vertical, 3)
+                            Divider()
+                        }
+                    }
+                }
+            } else { Spacer(minLength: 0) }
+        }
+        .padding(8)
+        .onChange(of: sector) { _ in invalidatePreview() }
+        .onChange(of: budget) { _ in invalidatePreview() }
+        .onChange(of: game.match.text("id")) { _ in invalidatePreview() }
+        .alert("确认买入 \(sector) 板块", isPresented: $confirming) {
+            Button("提交模拟委托", action: submit)
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("提交 \(plans.count) 笔限价买单，预计冻结 \(money(total)) 元。各股票独立撮合，可能部分成交或挂单。")
+        }
+    }
+
+    private func makePreview() {
+        guard meetsBudget, canTrade else { return }
+        previewMatch = game.match.text("id")
+        preview = sectorOrders(stocks: game.stocks, quotes: game.quotes, sector: sector, budget: enteredBudget, config: game.config)
+        issue = plans.isEmpty ? "当前预算或行情无法生成可提交的委托。" : ""
+    }
+
+    private func invalidatePreview() {
+        preview = []
+        issue = ""
+        confirming = false
+    }
+
+    private func submit() {
+        let orders = plans
+        guard canTrade, !orders.isEmpty, previewMatch == game.match.text("id"), meetsBudget,
+              total <= cash + 1e-9 else {
+            invalidatePreview()
+            issue = "资金或对局状态已变化，请重新预览。"
+            return
+        }
+        let quotes = game.quotes
+        guard orders.allSatisfy({ order in
+            guard let quote = quotes[order.id], !quote.flag("halted") else { return false }
+            let upper = quote.number("limitUp")
+            let lower = quote.number("limitDown")
+            return (upper <= 0 || order.price <= upper) && (lower <= 0 || order.price >= lower)
+        }) else {
+            invalidatePreview()
+            issue = "成分股状态或涨跌停价格已变化，请重新预览。"
+            return
+        }
+        submitBatch(orders.map { ("order:place", ["stockId": $0.id, "side": "buy", "type": "limit",
+                                                "price": $0.price, "qty": $0.quantity]) })
+        invalidatePreview()
+    }
+}
+
+private struct AccountTabContent: View {
+    @ObservedObject var game: GameSession
+    let tab: AccountTab
+    @Binding var draft: String
+    @Binding var purchaseSector: String
+    let submitBatch: ([(String, Packet)]) -> Void
+    var select: ((String) -> Void)?
+
+    var body: some View {
+        switch tab {
+        case .positions, .returns:
+            PortfolioView(snapshot: game.account, showsPositions: tab == .positions, select: select)
+        case .chat:
+            ChatView(game: game, draft: $draft)
+        case .sectorBuy:
+            SectorPurchaseView(game: game, sector: $purchaseSector, submitBatch: submitBatch)
+        default:
+            ScrollView {
+                activityRows.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var activityRows: some View {
+        switch tab {
+        case .orders:
+            dataRows(game.account.rows("orders")) { row in
+                Text("\(row.text("i")) · \(row.text("side") == "buy" ? "买入" : "卖出") \(row.int("qty")) 股")
+                Spacer()
+                let state = row.text("status")
+                Text(["open": "挂单中", "partial": "部分成交", "filled": "已成交", "canceled": "已撤单", "rejected": "已拒绝"][state] ?? state)
+                if ["open", "partial"].contains(state) {
+                    Button("撤单") { game.send("order:cancel", ["orderId": row.text("id")]) }.disabled(!game.connected)
+                }
+            }
+        case .trades:
+            dataRows(game.account.rows("trades")) { row in
+                Text("\(row.text("name", row.text("i"))) · \(row.int("qty")) 股 @ \(money(row.number("price")))")
+                Spacer()
+                Text("费用 \(money(row.number("fee")))")
+            }
+        case .ranking:
+            dataRows(game.ranking) { row in
+                Text(row.text("nick"))
+                Spacer()
+                Text(money(row.number("assets")))
+                Text(pct(row.number("returnPct"))).foregroundColor(movement(row.number("returnPct")))
+            }
+        case .news:
+            dataRows(game.news) { row in
+                DisclosureGroup(row.text("title")) { Text(row.text("body")).foregroundColor(.secondary) }
+            }
+        default: EmptyView()
+        }
+    }
+
+    private func dataRows<Content: View>(_ rows: [Packet], @ViewBuilder content: @escaping (Packet) -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if rows.isEmpty { Text("暂无数据").foregroundColor(.secondary).padding(6) }
+            PacketRows(items: rows) { index, row in
+                HStack { content(row) }.padding(.horizontal, 4).padding(.vertical, 3)
+                    .frame(minHeight: 21).background(index.isMultiple(of: 2) ? Color.clear : terminalStripe)
+                Divider()
+            }
+        }
+    }
+}
 
 private struct PortfolioView: View {
     let snapshot: Packet
-    let tab: PortfolioTab
+    let showsPositions: Bool
     var select: ((String) -> Void)?
 
     private func amount(_ value: Double) -> String {
@@ -990,7 +1373,7 @@ private struct PortfolioView: View {
             .padding(.vertical, 6)
             .background(terminalStripe)
             Divider()
-            if tab == .positions {
+            if showsPositions {
                 positions
             } else {
                 ScrollView {
@@ -1073,56 +1456,92 @@ private struct PortfolioView: View {
 }
 
 @MainActor
-private final class PortfolioWindow: ObservableObject {
-    private var panel: NSPanel?
+private final class AccountWindows: NSObject, ObservableObject, NSWindowDelegate {
+    @Published private(set) var openTabs: Set<AccountTab> = []
+    private var windows: [AccountTab: NSWindow] = [:]
+    private var onReturn: [AccountTab: () -> Void] = [:]
 
-    func show(game: GameSession, tab: PortfolioTab, near point: NSPoint? = nil) {
-        let panel = panel ?? makePanel()
-        if !panel.isVisible { panel.center() }
-        panel.contentViewController = NSHostingController(rootView: PortfolioPanel(game: game, tab: tab))
+    func focus(_ tab: AccountTab) -> Bool {
+        guard let window = windows[tab] else { return false }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        return true
+    }
+
+    func show(_ tab: AccountTab, game: GameSession, draft: Binding<String>, purchaseSector: Binding<String>,
+              submitBatch: @escaping ([(String, Packet)]) -> Void, near point: NSPoint?, returnTab: @escaping () -> Void) {
+        if focus(tab) { return }
+        let size = NSSize(width: tab.isPortfolio ? 840 : tab == .sectorBuy ? 660 : 480, height: 330)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "同花损 · " + tab.rawValue
+        window.tabbingMode = .disallowed
+        let minimum = NSSize(width: tab.isPortfolio ? 700 : tab == .sectorBuy ? 530 : tab == .chat ? 360 : 280,
+                             height: tab == .chat || tab == .sectorBuy ? 240 : 180)
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = .fullScreenAuxiliary
+        window.delegate = self
+        let host = NSHostingController(rootView: AccountTabWindowContent(
+            game: game, tab: tab, draft: draft, purchaseSector: purchaseSector, submitBatch: submitBatch,
+            reattach: { [weak self] in self?.close(tab) }
+        ))
+        if #available(macOS 13.0, *) { host.sizingOptions = [] }
+        window.contentViewController = host
+        window.contentMinSize = minimum
+        window.setContentSize(size)
         if let point, let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
             let bounds = screen.visibleFrame
-            let x = max(bounds.minX, min(point.x - 24, bounds.maxX - panel.frame.width))
-            let y = max(bounds.minY + panel.frame.height, min(point.y + 16, bounds.maxY))
-            panel.setFrameTopLeftPoint(NSPoint(x: x, y: y))
+            let x = max(bounds.minX, min(point.x - 24, bounds.maxX - window.frame.width))
+            let y = max(bounds.minY + window.frame.height, min(point.y + 16, bounds.maxY))
+            window.setFrameTopLeftPoint(NSPoint(x: x, y: y))
+        } else {
+            window.center()
         }
-        panel.makeKeyAndOrderFront(nil)
+        windows[tab] = window
+        onReturn[tab] = returnTab
+        openTabs.insert(tab)
+        window.makeKeyAndOrderFront(nil)
     }
 
-    func close() {
-        panel?.close()
-        panel = nil
+    func close(_ tab: AccountTab) { windows[tab]?.close() }
+
+    func closeAll() {
+        onReturn.removeAll()
+        for window in Array(windows.values) { window.close() }
     }
 
-    private func makePanel() -> NSPanel {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 840, height: 330),
-                            styleMask: [.titled, .closable, .resizable, .utilityWindow],
-                            backing: .buffered, defer: false)
-        panel.title = "同花损 · 持仓与收益"
-        panel.contentMinSize = NSSize(width: 700, height: 220)
-        panel.isReleasedWhenClosed = false
-        panel.collectionBehavior = .fullScreenAuxiliary
-        self.panel = panel
-        return panel
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let tab = windows.first(where: { $0.value === window })?.key else { return }
+        windows.removeValue(forKey: tab)
+        openTabs.remove(tab)
+        onReturn.removeValue(forKey: tab)?()
     }
 }
 
-private struct PortfolioPanel: View {
+private struct AccountTabWindowContent: View {
     @ObservedObject var game: GameSession
-    @State var tab: PortfolioTab
+    let tab: AccountTab
+    @Binding var draft: String
+    @Binding var purchaseSector: String
+    let submitBatch: ([(String, Packet)]) -> Void
+    let reattach: () -> Void
     @AppStorage("terminalDark") private var terminalDark = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("模拟账户").fontWeight(.semibold)
+                Text(tab.rawValue).fontWeight(.semibold)
                 Spacer()
-                Picker("持仓与收益", selection: $tab) {
-                    ForEach(PortfolioTab.allCases, id: \.self) { Text($0.rawValue) }
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 230)
+                Button("移回主窗口", action: reattach)
             }.padding(8).background(terminalHeader)
-            PortfolioView(snapshot: game.account, tab: tab).frame(maxHeight: .infinity, alignment: .top)
+            Divider()
+            AccountTabContent(game: game, tab: tab, draft: $draft, purchaseSector: $purchaseSector, submitBatch: submitBatch)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .background(terminalPaper)
+        .font(.system(size: 12))
         .preferredColorScheme(terminalDark ? .dark : .light)
     }
 }
@@ -1544,128 +1963,8 @@ struct ResultView: View {
     }
 }
 
-struct AdminView: View {
-    @ObservedObject var game: GameSession
-    @Environment(\.dismiss) private var dismiss
-    @State private var key = ""
-    @State private var roomID = ""
-    @State private var confirmEnd = false
-    @State private var endTarget = ""
-    @State private var secondsPerMinute = 5
-    @State private var breakSeconds = 60
-    @State private var eventID = ""
-    @State private var eventTarget = ""
-    @State private var strength = 100
-    @State private var eventTicks = 0
-
-    private var rooms: [Packet] { game.admin.rows("rooms") }
-    private var events: [Packet] { game.admin.rows("catalog") }
-    private var event: Packet { events.first { $0.text("id") == eventID } ?? [:] }
-    private var stockTargets: [Packet] { game.admin.rows("stocks") }
-    private var sectors: [String] { Set(stockTargets.map { $0.text("sector") }.filter { !$0.isEmpty }).sorted() }
-    private var useTicks: Bool { event.int("haltTicks") > 0 || event.int("floorTicks") > 0 }
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack { Text("运维控制台").font(.title2); Spacer(); Button("完成") { dismiss() } }
-                HStack {
-                    SecureField("管理密钥", text: $key)
-                    Button("连接 / 刷新") { game.send("admin:auth", ["key": key]) }.disabled(key.isEmpty || !game.connected)
-                }
-                Panel("对局控制") {
-                    if rooms.isEmpty { Text("暂无进行中的对局。").foregroundColor(.secondary) }
-                    Picker("范围", selection: $roomID) {
-                        Text("全部进行中的对局").tag("")
-                        ForEach(rooms.map { $0.text("id") }, id: \.self) { id in
-                            let room = rooms.first { $0.text("id") == id } ?? [:]
-                            Text("\(room.text("id")) · \(room.int("players")) 人").tag(room.text("id"))
-                        }
-                    }
-                    HStack {
-                        Button("暂停") { control("pause") }
-                        Button("继续") { control("resume") }
-                        Button("下一交易日") { control("nextday") }
-                    }
-                    HStack {
-                        Stepper("每虚拟分钟 \(secondsPerMinute) 秒", value: $secondsPerMinute, in: 1...60)
-                        Button("应用速度") { control("speed", ["secondsPerMinute": secondsPerMinute]) }
-                    }
-                    HStack {
-                        Stepper("休市 \(breakSeconds) 秒", value: $breakSeconds, in: 10...600, step: 10)
-                        Button("开始休市") { control("break", ["seconds": breakSeconds]) }
-                        Button("结束休市") { control("endbreak") }
-                    }
-                    Button("结束并结算", role: .destructive) { endTarget = roomID; confirmEnd = true }
-                }.disabled(rooms.isEmpty || key.isEmpty || !game.connected)
-                Panel("市场事件") {
-                    Picker("事件", selection: $eventID) {
-                        Text("选择事件").tag("")
-                        ForEach(events.map { $0.text("id") }, id: \.self) { id in
-                            Text(events.first { $0.text("id") == id }?.text("name") ?? id).tag(id)
-                        }
-                    }
-                    if event.text("scope") == "stock" {
-                        Picker("个股", selection: $eventTarget) {
-                            Text("选择虚构股票").tag("")
-                            ForEach(stockTargets.map { $0.text("id") }, id: \.self) { id in
-                                let name = stockTargets.first { $0.text("id") == id }?.text("name") ?? ""
-                                Text("\(id) \(name)").tag(id)
-                            }
-                        }
-                    }
-                    if event.text("scope") == "sector" {
-                        Picker("板块", selection: $eventTarget) {
-                            Text("选择板块").tag("")
-                            ForEach(sectors, id: \.self) { Text($0) }
-                        }
-                    }
-                    if !eventID.isEmpty {
-                        Stepper("事件强度 \(strength)%", value: $strength, in: 10...150, step: 10)
-                        if useTicks {
-                            Stepper(eventTicks == 0 ? "时长由事件决定" : "时长 \(eventTicks) tick",
-                                    value: $eventTicks, in: 0...600, step: 10)
-                        }
-                    }
-                    Button("投放事件") {
-                        var packet: Packet = ["key": key, "eventId": eventID, "strength": Double(strength) / 100, "ticks": useTicks ? eventTicks : 0]
-                        if !roomID.isEmpty { packet["roomId"] = roomID }
-                        if event.text("scope") == "stock" { packet["stockId"] = eventTarget }
-                        if event.text("scope") == "sector" { packet["sector"] = eventTarget }
-                        game.send("admin:event", packet)
-                    }.disabled(eventID.isEmpty || (event.text("scope") != "market" && eventTarget.isEmpty))
-                }.disabled(rooms.isEmpty || key.isEmpty || !game.connected)
-                Text(game.failure ?? game.status).font(.caption).foregroundColor(.secondary)
-            }.padding(20)
-        }
-        .frame(width: 520, height: 520)
-        .onAppear {
-            game.admin = [:]
-            key = game.localAdminKey()
-            if !key.isEmpty { game.send("admin:auth", ["key": key]) }
-        }
-        .onChange(of: eventID) { _ in eventTarget = ""; eventTicks = 0 }
-        .onChange(of: rooms.map { $0.text("id") }) { ids in
-            if !ids.contains(roomID) { roomID = "" }
-        }
-        .alert(endTarget.isEmpty ? "结束并结算全部对局？" : "结束并结算 \(endTarget)？", isPresented: $confirmEnd) {
-            Button("结束并结算", role: .destructive) { control("end", target: endTarget) }
-            Button("取消", role: .cancel) {}
-        } message: { Text("选中的对局将立即结算并保存战绩。") }
-    }
-
-    private func control(_ action: String, _ extra: Packet = [:], target: String? = nil) {
-        var packet = extra
-        packet["key"] = key
-        packet["action"] = action
-        let targetRoom = target ?? roomID
-        if !targetRoom.isEmpty { packet["roomId"] = targetRoom }
-        game.send("admin:control", packet)
-    }
-}
-
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let game = GameSession()
     private var window: NSWindow?
 
@@ -1675,9 +1974,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               backing: .buffered, defer: false)
         window.title = "同花损"
         window.titleVisibility = .hidden
+        window.delegate = self
         window.contentMinSize = NSSize(width: 960, height: 650)
-        window.contentViewController = NSHostingController(rootView: GameView(game: game))
+        let host = NSHostingController(rootView: GameView(game: game))
+        if #available(macOS 13.0, *) { host.sizingOptions = [] }
+        window.contentViewController = host
         if !window.setFrameUsingName("TongHuaSunNativeWindow") { window.center() }
+        let restored = window.contentLayoutRect.size
+        window.setContentSize(NSSize(width: max(960, restored.width), height: max(650, restored.height)))
         window.setFrameAutosaveName("TongHuaSunNativeWindow")
         self.window = window
         installMenu()
@@ -1688,13 +1992,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationWillTerminate(_ notification: Notification) { game.shutdown() }
 
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+    }
+
     private func installMenu() {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "关于同花损", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        let logs = appMenu.addItem(withTitle: "打开本地服务端日志", action: #selector(openLogs), keyEquivalent: "")
-        logs.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "退出同花损", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
@@ -1719,7 +2025,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = main
     }
 
-    @objc private func openLogs() { game.openLogs() }
 }
 
 @main

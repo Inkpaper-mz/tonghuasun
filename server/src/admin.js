@@ -133,12 +133,28 @@ function buildNews(ev, ctx) {
  * @returns {{ok:boolean, code?:string, msg?:string, applied?:object[], news?:object}}
  */
 function apply(rooms, eventId, opts = {}) {
-  const ev = BY_ID.get(String(eventId || ''));
+  const custom = eventId === 'custom' ? opts.custom : null;
+  const name = typeof custom?.title === 'string' ? custom.title.trim() : '';
+  const body = typeof custom?.body === 'string' ? custom.body.trim() : '';
+  if (eventId === 'custom' && (!name || name.length > 80 || !body || body.length > 500 ||
+      !['stock', 'sector', 'market'].includes(custom.scope) ||
+      ![-1, 0, 1].includes(custom.direction) ||
+      !Number.isFinite(custom.impact) || custom.impact < 0 || custom.impact > 1 ||
+      !Number.isFinite(custom.fairPct) || Math.abs(custom.fairPct) > 0.25 ||
+      !Number.isInteger(custom.haltTicks) || custom.haltTicks < 0 || custom.haltTicks > 600 ||
+      !Number.isInteger(custom.floorTicks) || custom.floorTicks < 0 || custom.floorTicks > 600)) {
+    return { ok: false, code: 'BAD_REQUEST', msg: '自定义事件的内容或参数超出范围' };
+  }
+  const ev = custom ? {
+    id: 'custom', name, scope: custom.scope, dir: custom.direction,
+    impact: custom.direction ? custom.impact : 0, fairPct: custom.fairPct,
+    haltTicks: custom.haltTicks, floorTicks: custom.floorTicks,
+  } : BY_ID.get(String(eventId || ''));
   if (!ev) return { ok: false, code: 'BAD_REQUEST', msg: `未知事件：${eventId}` };
   if (!Array.isArray(rooms) || !rooms.length) return { ok: false, code: 'NO_MATCH', msg: '当前没有进行中的对局' };
 
-  const strength = clamp(Number(opts.strength) || 1, 0.1, 1.5);
-  const ticks = Math.max(0, Math.round(Number(opts.ticks) || 0));
+  const strength = custom ? 1 : clamp(Number(opts.strength) || 1, 0.1, 1.5);
+  const ticks = custom ? 0 : Math.min(600, Math.max(0, Math.round(Number(opts.ticks) || 0)));
   const stockId = opts.stockId ? String(opts.stockId) : null;
   const sector = opts.sector ? String(opts.sector) : null;
 
@@ -147,7 +163,6 @@ function apply(rooms, eventId, opts = {}) {
   if (ev.scope === 'sector' && !sector) return { ok: false, code: 'BAD_REQUEST', msg: '该事件需要指定板块' };
 
   const applied = [];
-  let sampleStock = null;
   for (const room of rooms) {
     const mk = room && room.market;
     if (!mk || typeof mk.applyPolicy !== 'function') continue;
@@ -167,8 +182,7 @@ function apply(rooms, eventId, opts = {}) {
         haltTicks: ev.haltTicks ? (ticks > 0 ? ticks : ev.haltTicks) : 0,
       });
     }
-    if (stockId && mk.getState(stockId)) sampleStock = mk.getState(stockId);
-    applied.push(Object.assign({ roomId: room.id }, res));
+    if (res.targets) applied.push(Object.assign({ roomId: room.id }, res));
   }
   if (!applied.length) return { ok: false, code: 'NO_MATCH', msg: '没有可施加事件的进行中对局' };
 
@@ -190,7 +204,10 @@ function apply(rooms, eventId, opts = {}) {
     eventId: ev.id,
     eventName: ev.name,
     strength,
-  }, buildNews(ev, { stockName, sector, strength, ticks: ticks || ev.haltTicks || ev.floorTicks || 0 }));
+  }, custom ? {
+    title: name, body, level: 'hot',
+    predict: ev.dir === 0 ? '中性' : ev.dir > 0 ? '利多' : '利空',
+  } : buildNews(ev, { stockName, sector, strength, ticks: ticks || ev.haltTicks || ev.floorTicks || 0 }));
 
   return { ok: true, event: { id: ev.id, name: ev.name, scope: ev.scope }, applied, news };
 }

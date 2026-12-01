@@ -58,6 +58,7 @@
       <input id="keyInput" class="adm-input adm-keyinput" type="password" placeholder="管理密钥"
              autocomplete="current-password" spellcheck="false" />
       <button id="keyApply" class="adm-btn" type="button">应用密钥</button>
+      <button id="capacityOpen" class="adm-btn" type="button" hidden>人数上限</button>
       <button id="btnDisconnect" class="adm-btn adm-btn-danger" type="button">断开</button>
     </div>
   </header>
@@ -125,6 +126,7 @@
       <div class="adm-opshead">
         <span class="adm-coltitle">事件投放</span>
         <span class="adm-dim" id="opsHint"></span>
+        <button id="customOpen" class="adm-btn adm-btn-mini" type="button" hidden>自定义事件</button>
       </div>
       <div class="adm-scroll adm-ops" id="opGroups"></div>
     </section>
@@ -132,6 +134,16 @@
     <!-- ══ 右栏 · 实时盘面 ══ -->
     <aside class="adm-col adm-col-right" id="rightCol">
       <div class="adm-right-scroll adm-scroll">
+      <section class="adm-risk" id="riskPanel" hidden>
+        <div class="adm-colhead">
+          <span class="adm-coltitle">模拟风险监测</span>
+          <span class="adm-dim" id="riskClock"></span>
+        </div>
+        <div class="adm-risk-body">
+          <label class="adm-risk-room">监测对局 <select class="adm-input adm-select" id="riskRoom"></select></label>
+          <div id="riskList"></div>
+        </div>
+      </section>
       <div class="adm-colhead"><span class="adm-coltitle">指数</span><span class="adm-dim" id="idxCount">4</span></div>
       <div class="adm-idxlist" id="idxList"></div>
 
@@ -199,6 +211,40 @@
     <div class="adm-scroll adm-logbody" id="logList"></div>
   </footer>
 </div>
+<dialog class="adm-dialog" id="capacityDialog" aria-labelledby="capacityTitle">
+  <form id="capacityForm">
+    <h2 id="capacityTitle">新房间人数上限</h2>
+    <p>设定后立即应用于新建房间和快速匹配。现有房间保留原人数。</p>
+    <label>每房间最多人数 <input id="capacityLimit" class="adm-input" type="number" step="1" required /></label>
+    <p id="capacityStatus" role="status"></p>
+    <footer>
+      <button class="adm-btn" type="button" data-close-dialog>关闭</button>
+      <button class="adm-btn" type="submit">保存</button>
+    </footer>
+  </form>
+</dialog>
+<dialog class="adm-dialog" id="customDialog" aria-labelledby="customTitle">
+  <form id="customForm">
+    <h2 id="customTitle">自定义模拟事件</h2>
+    <p>作用目标 <strong id="customTarget"></strong> · 所有进行中的对局</p>
+    <label>资讯标题 <input name="title" class="adm-input" maxlength="80" required /></label>
+    <label>资讯正文 <textarea name="body" class="adm-input" maxlength="500" rows="3" required></textarea></label>
+    <label>冲击方向
+      <select name="direction" class="adm-input">
+        <option value="0">中性</option><option value="1">上涨</option><option value="-1">下跌</option>
+      </select>
+    </label>
+    <label>行情冲击强度（0–100%，中性时忽略） <input name="impact" class="adm-input" type="number" min="0" max="100" value="0" required /></label>
+    <label>模拟估值调整（-25% 至 +25%） <input name="fairPct" class="adm-input" type="number" min="-25" max="25" step="0.1" value="0" required /></label>
+    <label>停牌（虚拟分钟） <input name="haltTicks" class="adm-input" type="number" min="0" max="600" value="0" required /></label>
+    <label>托底（虚拟分钟） <input name="floorTicks" class="adm-input" type="number" min="0" max="600" value="0" required /></label>
+    <p id="customStatus" role="status"></p>
+    <footer>
+      <button class="adm-btn" type="button" data-close-dialog>关闭</button>
+      <button class="adm-btn adm-btn-danger" type="submit">投放事件</button>
+    </footer>
+  </form>
+</dialog>
 <script type="module" src="./js/admin.js"></script>
 </body>
 </html>

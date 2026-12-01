@@ -10,6 +10,12 @@ const util = require('./util');
 
 const PERSONALITIES = ['momentum', 'reversion', 'noob', 'grid'];
 const CN = { momentum: '追涨杀跌', reversion: '低吸高抛', noob: '韭菜', grid: '稳健网格' };
+const ACTIVITY = {
+  momentum: { opening: 12, revisit: [8, 22], cooldown: [1, 3], passive: 0.20 },
+  reversion: { opening: 10, revisit: [6, 16], cooldown: [1, 3], passive: 0.15 },
+  noob: { opening: 30, revisit: [10, 40], cooldown: [1, 4], passive: 0.35 },
+  grid: { opening: 10, revisit: [6, 18], cooldown: [1, 3], passive: 0.25 },
+};
 
 /** difficulty → 性格权重（低水平更容易出韭菜） */
 function weightsOf(d) {
@@ -38,12 +44,12 @@ class BotBrain {
     this.personality = this._pickPersonality();
     this.personalityName = CN[this.personality] || this.personality;
 
-    this.nextAt = new Map();      // stockId -> 下次可动用的 seq（10~40 tick）
+    this.nextAt = new Map();      // stockId -> 下次可动用的虚拟分钟
     this.nextGlobalAt = 0;        // 全局节流，避免同一 tick 连续下单
     this.gridRef = new Map();     // 网格基准价
     this.hist = new Map();        // stockId -> 最近价格（动量用）
     this.rejectCooldownUntil = 0; // 连续废单后的冷静期
-    this.seq = 0;
+    this.seq = -1;
     this.stats = { orders: 0, rejected: 0, buys: 0, sells: 0 };
     this._rankSeq = -1;
     this._rankList = [];
@@ -65,17 +71,20 @@ class BotBrain {
   step({ seq, vtime } = {}) {
     try {
       const s = Number.isFinite(Number(seq)) ? Number(seq) : (this.seq + 1);
+      if (s === this.seq) return; // 房间心跳会重复使用同一分钟行情
       this.seq = s;
       if (!this.pf || !this.engine) return;
 
+      const pace = ACTIVITY[this.personality];
       for (let i = 0; i < this.stockIds.length; i++) {
         const id = this.stockIds[i];
         const next = this.nextAt.get(id);
-        if (next === undefined) { this.nextAt.set(id, s + util.randInt(1, 30)); continue; }
+        if (next === undefined) { this.nextAt.set(id, s + util.randInt(1, pace.opening)); continue; }
         if (s < next) continue;
-        this.nextAt.set(id, s + util.randInt(10, 40));   // 单只股票 10~40 tick 才动一次
         if (s < this.nextGlobalAt) continue;
         if (s < this.rejectCooldownUntil) continue;
+        this.nextAt.set(id, s + util.randInt(...pace.revisit));
+        if (this.market?.getHaltTicksLeft?.(id) > 0) continue;
         this._act(id, s, vtime);
       }
     } catch (e) { /* 机器人绝不能影响对局 */ }
@@ -172,9 +181,7 @@ class BotBrain {
       };
       const bestAsk = (Array.isArray(q.s) && q.s[0] && Number(q.s[0][0]) > 0) ? Number(q.s[0][0]) : ref * 1.002;
       const bestBid = (Array.isArray(q.b) && q.b[0] && Number(q.b[0][0]) > 0) ? Number(q.b[0][0]) : ref * 0.998;
-      // 约 35% 概率做被动报价（挂在盘口内侧），制造真实订单簿与玩家间成交；
-      // 其余为主动报价（直接吃对手价），保证机器人有成交。
-      const passive = Math.random() < 0.35;
+      const passive = Math.random() < ACTIVITY[this.personality].passive;
       const px = util.round2(util.clamp(
         passive ? Math.min(bestBid + 0.01, ref) : (aggressive ? Math.max(ref, bestAsk) : ref * 1.002),
         l.down, l.up,
@@ -207,7 +214,7 @@ class BotBrain {
       if (Number(q.p) <= l.down + 1e-9) return false;    // 已封跌停，卖不掉
       const bestBid = (Array.isArray(q.b) && q.b[0] && Number(q.b[0][0]) > 0) ? Number(q.b[0][0]) : Number(q.p) * 0.998;
       const bestAsk = (Array.isArray(q.s) && q.s[0] && Number(q.s[0][0]) > 0) ? Number(q.s[0][0]) : Number(q.p) * 1.002;
-      const passive = Math.random() < 0.35;              // 被动报价挂盘口内侧，等别人来吃
+      const passive = Math.random() < ACTIVITY[this.personality].passive;
       const px = util.round2(util.clamp(
         passive ? Math.max(bestAsk - 0.01, Number(q.p)) : (aggressive ? Math.min(Number(q.p), bestBid) : Number(q.p) * 0.998),
         l.down, l.up,
@@ -223,7 +230,7 @@ class BotBrain {
       this.stats.orders += 1;
       if (r.order && r.order.side === 'buy') this.stats.buys += 1;
       else this.stats.sells += 1;
-      this.nextGlobalAt = this.seq + util.randInt(1, 4);
+      this.nextGlobalAt = this.seq + util.randInt(...ACTIVITY[this.personality].cooldown);
     } else {
       this.stats.rejected += 1;
       this.rejectCooldownUntil = this.seq + util.randInt(3, 12);   // 废单后冷静，别刷屏
@@ -261,7 +268,7 @@ class BotBrain {
     const chg = pc > 0 ? (p - pc) / pc : 0;
     const trend = this._trend(id, p);
     const pos = this._pos(id);
-    const lvl = 0.004 + (1 - this.difficulty) * 0.012;
+    const lvl = 0.003 + (1 - this.difficulty) * 0.008;
     const rank = this._rank(id);
 
     if (pos.avail > 0 && (chg < -lvl || (chg < 0 && trend < -lvl * 0.8))) {
@@ -269,7 +276,7 @@ class BotBrain {
       return;
     }
     if (pos.qty > 0) return;                                // 已有仓位不追
-    if (chg > lvl && rank <= 3 && trend > 0) {
+    if (chg > lvl && rank <= 5 && (trend > 0 || chg > lvl * 1.5)) {
       const px = Number(q.s && q.s[0] && q.s[0][0]) || p;
       const frac = (0.18 + this.difficulty * 0.22) * (rank === 1 ? 1.2 : 1);
       const n = this._budgetQty(id, px, frac);
@@ -306,8 +313,8 @@ class BotBrain {
     const avgRef = this._avgRef(q);
     const pos = this._pos(id);
     const dev = avgRef > 0 ? (p - avgRef) / avgRef : 0;
-    const buyLvl = 0.004 + this.difficulty * 0.010;
-    const takeLvl = 0.006 + this.difficulty * 0.014;
+    const buyLvl = 0.0025 + this.difficulty * 0.005;
+    const takeLvl = 0.004 + this.difficulty * 0.008;
 
     if (pos.avail > 0 && pos.avgCost > 0 && p > pos.avgCost * (1 + takeLvl)) {
       this._sell(id, pos.avail, true);                      // 反弹到成本上方就走
@@ -352,7 +359,7 @@ class BotBrain {
     if (!q) return;
     const p = Number(q.p);
     const pos = this._pos(id);
-    const step = 0.005 + (1 - this.difficulty) * 0.008;
+    const step = 0.0035 + (1 - this.difficulty) * 0.006;
 
     let ref = this.gridRef.get(id);
     if (!(ref > 0)) { ref = p; this.gridRef.set(id, ref); }
@@ -361,7 +368,7 @@ class BotBrain {
       if (Math.abs(p - ref) / ref < step * 0.6) {           // 贴近基准建底仓
         const px = Number(q.s && q.s[0] && q.s[0][0]) || p;
         const n = this._budgetQty(id, px, 0.15);
-        if (n > 0) this._buy(id, n, false);
+        if (n > 0) this._buy(id, n, true);
       } else {
         this.gridRef.set(id, p);
       }
@@ -371,8 +378,7 @@ class BotBrain {
     if (p <= ref * (1 - step)) {                            // 跌一格买
       const px = Number(q.s && q.s[0] && q.s[0][0]) || p;
       const n = this._budgetQty(id, px, 0.08);
-      if (n > 0) {
-        this._buy(id, n, true);
+      if (n > 0 && this._buy(id, n, true)) {
         this.gridRef.set(id, p);
       }
       return;
@@ -380,7 +386,7 @@ class BotBrain {
     if (p >= ref * (1 + step) && pos.avail > 0) {           // 涨一格卖
       const keep = Math.floor(pos.qty * 0.35 / (this.config.LOT_SIZE || 100)) * (this.config.LOT_SIZE || 100);
       const sellable = Math.max(0, Math.min(pos.avail, pos.qty - keep));
-      if (sellable > 0) { this._sell(id, sellable, true); this.gridRef.set(id, p); return; }
+      if (sellable > 0 && this._sell(id, sellable, true)) { this.gridRef.set(id, p); return; }
       this.gridRef.set(id, p);
     }
     // 网格基准随价格缓慢漂移，避免脱离行情

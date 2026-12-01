@@ -7,8 +7,8 @@ import { el, clear, fmtMoney, fmtTime, escapeHtml, confirmBox, uid } from '../ut
 
 const MODE_CARDS = [
   { id: '1v1', name: '1v1 单挑', icon: '⚔️', desc: '两人对决，技术与心态的正面碰撞', maxPlayers: 2 },
-  { id: 'ffa', name: '多人混战', icon: '💥', desc: '最多 30 人同场竞技，最后赢家只有一个', maxPlayers: 30 },
-  { id: 'team', name: '红蓝团战', icon: '🚩', desc: '红蓝两队对抗，最多 30 人，按队伍平均收益率结算', maxPlayers: 30 },
+  { id: 'ffa', name: '多人混战', icon: '💥', desc: '多人同场竞技，按对局收益率排名' },
+  { id: 'team', name: '红蓝团战', icon: '🚩', desc: '红蓝两队对抗，按队伍平均收益率结算' },
 ];
 const CASHS = [{ v: 100000, n: '10 万' }, { v: 1000000, n: '100 万' }, { v: 5000000, n: '500 万' }];
 const MODE_NAME = { '1v1': '1v1 单挑', ffa: '多人混战', team: '红蓝团战' };
@@ -19,7 +19,7 @@ const TIERS = ['青铜', '白银', '黄金', '铂金', '钻石', '王者'];
 const TIER_MIN = { 青铜: 0, 白银: 1000, 黄金: 1200, 铂金: 1400, 钻石: 1600, 王者: 1800 };
 const AVATARS = ['🐂', '🐻', '🐷', '🐔', '🦆', '🐸', '🐵', '🐯', '🦊', '🐼', '🦄', '👽'];
 const RULES = [
-  '开局每人资金相同，规定时间内总资产最高者获胜。',
+  '开局每人资金相同，对局结算时按总资产排名。',
   'T+1：当日买入的股票当日不能卖出。',
   '费用：佣金万 2.5（最低 5 元）+ 印花税千 0.5（卖出）+ 过户费十万分之一。',
   '主板涨跌停 ±10%，创业板 / 科创板（30 / 68 开头）±20%。',
@@ -110,14 +110,14 @@ export function renderLobby(ctx) {
 
   const segCash = seg('初始资金', CASHS.map((c) => ({ v: c.v, name: c.n })), () => startCash, (v) => { startCash = v; });
 
-  /* 人数上限（1v1 固定 2 人，其余模式 2~30 可选） */
-  const COUNT_OPTS = (S.config && S.config.playerCountOptions) || [2, 4, 6, 8, 12, 16, 20, 24, 30];
-  const MAX_CAP = (S.config && S.config.maxPlayers) || 30;
-  let maxPlayers = MAX_CAP;
-  const segCount = seg('人数上限', COUNT_OPTS.filter((v) => v <= MAX_CAP).map((v) => ({ v, name: v + ' 人' })),
-    () => maxPlayers, (v) => { maxPlayers = v; });
+  const capacityLimit = () => S.config?.maxPlayers || 30;
+  const capacityBox = el('label', { class: 'v-segbox' });
+  const capacity = el('input', { type: 'number', min: '2', step: '1', class: 'input', style: { width: '65px' } });
+  capacity.value = String(Math.min(8, capacityLimit()));
+  const capacityHint = el('span', { class: 'dim' });
+  capacityBox.append(el('span', { class: 'v-seg-lb', text: '人数上限' }), capacity, capacityHint);
   params.appendChild(segCash.box);
-  params.appendChild(segCount.box);
+  params.appendChild(capacityBox);
 
   const fillBox = el('label', { class: 'v-check' });
   const fillInput = el('input', { type: 'checkbox', checked: true, id: 'v-lobby-fill-bots' });
@@ -135,6 +135,7 @@ export function renderLobby(ctx) {
   btnCreate.innerHTML = '<b>＋ 创建房间</b><span>当房主，等别人来挑战</span>';
   actions.appendChild(btnQuick);
   actions.appendChild(btnCreate);
+  capacity.addEventListener('input', syncParams);
   main.appendChild(actions);
 
   /* ── 房间区（房间面板 / 房间列表 二选一） ── */
@@ -212,15 +213,25 @@ export function renderLobby(ctx) {
   /* ═════════ 更新逻辑 ═════════ */
 
   function syncParams() {
-    for (const c of modeCards) c.classList.toggle('sel', c.dataset.mode === mode);
+    for (const c of modeCards) {
+      c.classList.toggle('sel', c.dataset.mode === mode);
+      c.querySelector('.v-mode-max').textContent = `最多 ${c.dataset.mode === '1v1' ? 2 : capacityLimit()} 人`;
+    }
     for (const b of segCash.btns) b.classList.toggle('sel', Number(b.dataset.v) === startCash);
-    for (const b of segCount.btns) b.classList.toggle('sel', Number(b.dataset.v) === maxPlayers);
-    segCount.box.classList.toggle('hidden', mode === '1v1');   // 1v1 固定 2 人
+    capacity.min = mode === 'team' ? '4' : '2';
+    capacity.max = String(capacityLimit());
+    capacityHint.textContent = `${capacity.min}–${capacity.max} 人`;
+    capacityBox.classList.toggle('hidden', mode === '1v1');
+    btnQuick.disabled = btnCreate.disabled = effectiveMaxPlayers() == null;
     fillInput.checked = fillBots;
   }
 
   /** 本次下单实际生效的人数上限（1v1 固定 2 人） */
-  function effectiveMaxPlayers() { return mode === '1v1' ? 2 : maxPlayers; }
+  function effectiveMaxPlayers() {
+    if (mode === '1v1') return 2;
+    const n = capacity.valueAsNumber;
+    return Number.isInteger(n) && n >= Number(capacity.min) && n <= capacityLimit() ? n : null;
+  }
 
   function clearPendingJoin() {
     pendingJoinId = '';
@@ -544,6 +555,7 @@ export function renderLobby(ctx) {
 
   function updateAll() {
     if (destroyed) return;
+    syncParams();
     updateMe();
     updateChat();
     updateRooms();
@@ -557,6 +569,7 @@ export function renderLobby(ctx) {
   /** 快速匹配：必须带上 UI 选中的 maxPlayers 与 fillBots（1v1 固定 2 人） */
   btnQuick.onclick = () => {
     const mp = effectiveMaxPlayers();
+    if (mp == null) return;
     const fill = !!fillBots;
     ctx.net.send('room:quick', { mode, startCash, maxPlayers: mp, fillBots: fill });
     const bits = [
@@ -570,11 +583,13 @@ export function renderLobby(ctx) {
 
   /** 创建房间：先 info，等 room:joined 再报成功（失败由服务端 error 提示） */
   btnCreate.onclick = () => {
+    const maxPlayers = effectiveMaxPlayers();
+    if (maxPlayers == null) return;
     const reqId = uid('c');
     pendingCreateReq = reqId;
     ctx.net.send('room:create', {
       name: `${(S.player && S.player.nick) || '我'}的房`,
-      mode, maxPlayers: effectiveMaxPlayers(),
+      mode, maxPlayers,
       startCash, fillBots, reqId,
     });
     ctx.toast('正在创建房间…', 'info');
