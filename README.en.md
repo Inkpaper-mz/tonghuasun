@@ -109,10 +109,10 @@ bash tools/build-macos-app.sh          # output: dist/同花损.app (~120 MB, em
 open "dist/同花损.app"                  # or just double-click it in Finder
 ```
 
-* Opens a native window with **WKWebView** (no Chrome / Electron / npm packages)
+* Native **SwiftUI / AppKit** login, lobby, market, simulated trading, operations and results (macOS 12 or later)
 * **Node runtime is embedded** → the target machine does not need Node installed
-* On launch it starts its own server (port 8899) and reaps the child process on quit
-* If something is already listening on 8899, it attaches to it instead of conflicting
+* Leave the server address blank to start a local server on an automatically assigned port. The app stops it on quit.
+* To join an existing server, enter its address at login, for example `127.0.0.1:8899`.
 * Data lives in `~/Library/Application Support/TongHuaKui/`, logs in `~/Library/Logs/TongHuaKui/server.log`
 * If Gatekeeper blocks it the first time: right-click → Open, or `xattr -dr com.apple.quarantine "dist/同花损.app"`
 * To open only the client while a server already runs: menu "显示 → 重新启动服务端"
@@ -152,7 +152,7 @@ cd client && python3 -m http.server 8899
 ## 2. Repository layout
 
 ```
-tonghuakui/
+tonghuasun/
 ├── PROTOCOL.md          Wire protocol (the single contract between client and server)
 ├── DESIGN.md            Architecture, module interfaces, UI conventions
 ├── client/              Pure static web client (ES modules + Canvas, no build)

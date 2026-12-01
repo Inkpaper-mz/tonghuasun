@@ -109,13 +109,12 @@ bash tools/build-macos-app.sh          # 生成物：dist/同花损.app（約 12
 open "dist/同花损.app"                  # または Finder からダブルクリック
 ```
 
-* システムの **WKWebView** でウィンドウを開きます（Chrome / Electron / npm パッケージ不要）
+* **SwiftUI / AppKit** のネイティブクライアント（macOS 12 以降）
 * **Node ランタイムを同梱** → 実行先に Node を入れる必要はありません
-* 起動時に自分でサーバー（8899）を立ち上げ、終了時に子プロセスを回収します
-* 8899 で既に何かが動いている場合は、衝突せずそれに接続します
+* サーバーアドレスを空欄にすると、自動でポートを選びローカルサーバーを起動します。アプリ終了時に停止します。
+* 既存サーバーに接続するには、ログイン画面で `127.0.0.1:8899` などのアドレスを入力します。
 * データは `~/Library/Application Support/TongHuaKui/`、ログは `~/Library/Logs/TongHuaKui/server.log`
 * 初回に Gatekeeper で止められたら：右クリック → 開く、または `xattr -dr com.apple.quarantine "dist/同花损.app"`
-* 8899 でサーバーが動いている状態でクライアントだけ開く：メニュー「表示 → サーバーを再起動」
 
 > 同梱 Node を外したい場合：`BUNDLE_NODE=0 bash tools/build-macos-app.sh`
 
@@ -152,7 +151,7 @@ cd client && python3 -m http.server 8899
 ## 2. ディレクトリ構成
 
 ```
-tonghuakui/
+tonghuasun/
 ├── PROTOCOL.md          通信プロトコル（クライアント／サーバー間の唯一の契約）
 ├── DESIGN.md            アーキテクチャ、モジュールインターフェース、UI 規約
 ├── client/              純静的 Web クライアント（ES モジュール + Canvas、ビルド不要）

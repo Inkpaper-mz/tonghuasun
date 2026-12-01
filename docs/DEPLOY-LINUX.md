@@ -1,6 +1,6 @@
 # 同花损 · Linux 部署手册（域名 `your-domain.com`）
 
-> 目标：把 `dist/tonghuakui-server-1.0.0.tar.gz` 部署到一台公网 Linux 服务器，
+> 目标：把 `dist/tonghuasun-server-1.1.0.tar.gz` 部署到一台公网 Linux 服务器，
 > 通过 **https://your-domain.com** 让任何人打开就能玩（WebSocket 自动走 `wss://`）。
 >
 > 服务端**零依赖**，不需要 `npm install`，只需要 Node.js 18+。
@@ -60,11 +60,11 @@ node -v      # 需要 v18 或更高
 sudo useradd -r -m -d /opt/tonghuakui -s /usr/sbin/nologin thk
 
 # 上传（在你本地机器执行）
-scp dist/tonghuakui-server-1.0.0.tar.gz user@your-domain.com:/tmp/
+scp dist/tonghuasun-server-1.1.0.tar.gz user@your-domain.com:/tmp/
 
 # 服务器上解压
-sudo tar -xzf /tmp/tonghuakui-server-1.0.0.tar.gz -C /opt/
-sudo mv /opt/tonghuakui-server-1.0.0 /opt/tonghuakui
+sudo tar -xzf /tmp/tonghuasun-server-1.1.0.tar.gz -C /opt/
+sudo mv /opt/tonghuasun-server-1.1.0 /opt/tonghuakui
 sudo chown -R thk:thk /opt/tonghuakui
 sudo mkdir -p /opt/tonghuakui/data && sudo chown -R thk:thk /opt/tonghuakui/data
 ```

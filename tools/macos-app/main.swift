@@ -1,649 +1,1313 @@
-/* ═══════════════════════════════════════════════════════════════
-   同花损 TongHuaSun · macOS 原生外壳
-   ─ 用系统 WKWebView 开窗口（不依赖 Chrome / Electron）
-   ─ 内嵌 Node 启动 server/server.js，就绪后自动载入界面
-   ─ 退出时回收子进程；若 8899 已有实例则直接接入（多开不冲突）
-   编译：见 tools/build-macos-app.sh
-   ═══════════════════════════════════════════════════════════════ */
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
 
-import Cocoa
-import WebKit
+let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版"
 
-let APP_PORT = 8899
-let APP_TITLE = "同花损 — 商业模拟对战平台"
-let APP_VERSION = "1.0.0"
+private func money(_ value: Double) -> String { String(format: "%.2f", value) }
+private func pct(_ value: Double) -> String { String(format: "%+.2f%%", value * 100) }
+private func movement(_ value: Double) -> Color { value > 0 ? .red : value < 0 ? .green : .secondary }
+private let modes = ["1v1": "单挑", "ffa": "多人混战", "team": "红蓝团战"]
+private let terminalBlue = Color(red: 0.12, green: 0.29, blue: 0.48)
+private let terminalNavy = Color(red: 0.07, green: 0.17, blue: 0.31)
+private let terminalLine = Color(nsColor: .separatorColor)
+private let terminalHeader = Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+private let terminalPaper = Color(nsColor: .textBackgroundColor)
+private let terminalStripe = Color.primary.opacity(0.028)
+private let chartColors: [Color] = [.accentColor, .orange, .mint, .pink, .purple, .cyan]
 
-/* ───────── 路径工具 ───────── */
-
-func resourceDir() -> URL {
-    return Bundle.main.resourceURL ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-}
-
-func bundledAppDir() -> URL {
-    return resourceDir().appendingPathComponent("app", isDirectory: true)
-}
-
-func supportDir() -> URL {
-    let base = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/TongHuaKui", isDirectory: true)
-    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-    return base
-}
-
-func logFileURL() -> URL {
-    let base = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Logs/TongHuaKui", isDirectory: true)
-    try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-    return base.appendingPathComponent("server.log")
-}
-
-/* ═══════════════ 应用代理 ═══════════════ */
-
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
-
-    var window: NSWindow!
-    var webView: WKWebView!
-
-    var overlay: NSView!
-    var spinner: NSProgressIndicator!
-    var statusLabel: NSTextField!
-    var detailLabel: NSTextField!
-    var retryButton: NSButton!
-
-    var serverProcess: Process?
-    var pollTimer: Timer?
-    var waitedTicks = 0
-    var attachedToExisting = false
-    var logHandle: FileHandle?
-    var loaded = false
-    var bridge: Bridge?
-    var logBridge: LogBridge?
-
-    /* ───────── 生命周期 ───────── */
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        openLogHandle()
-        appendClientLog("[app] 启动 \(APP_VERSION)（\(ProcessInfo.processInfo.operatingSystemVersionString)）")
-        buildMenu()
-        buildWindow()
-        NSApp.activate(ignoringOtherApps: true)
-        begin()
+struct PacketRows<Row: View>: View {
+    let items: [Packet]
+    let row: (Int, Packet) -> Row
+    init(items: [Packet], @ViewBuilder row: @escaping (Int, Packet) -> Row) {
+        self.items = items
+        self.row = row
     }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { return true }
-
-    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { return true }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        pollTimer?.invalidate()
-        stopServer()
-    }
-
-    /* ───────── 菜单 ───────── */
-
-    func buildMenu() {
-        let main = NSMenu()
-
-        let appItem = NSMenuItem()
-        main.addItem(appItem)
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "关于 同花损", action: #selector(showAbout), keyEquivalent: "")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "打开数据目录", action: #selector(openDataDir), keyEquivalent: "")
-        appMenu.addItem(withTitle: "打开日志", action: #selector(openLog), keyEquivalent: "")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 同花损", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 同花损", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-
-        let viewItem = NSMenuItem()
-        main.addItem(viewItem)
-        let viewMenu = NSMenu(title: "显示")
-        viewMenu.addItem(withTitle: "重新载入", action: #selector(reloadPage), keyEquivalent: "r")
-        let restart = viewMenu.addItem(withTitle: "重新启动服务端", action: #selector(restartServer), keyEquivalent: "R")
-        restart.keyEquivalentModifierMask = [.command, .shift]
-        viewMenu.addItem(.separator())
-        let dev = viewMenu.addItem(withTitle: "开发者工具", action: #selector(toggleDevTools), keyEquivalent: "i")
-        dev.keyEquivalentModifierMask = [.command, .option]
-        viewMenu.addItem(.separator())
-        let snap = viewMenu.addItem(withTitle: "保存界面截图…", action: #selector(saveSnapshot), keyEquivalent: "s")
-        snap.keyEquivalentModifierMask = [.command, .shift]
-        viewMenu.addItem(.separator())
-        let full = viewMenu.addItem(withTitle: "进入全屏幕", action: #selector(toggleFullScreen), keyEquivalent: "f")
-        full.keyEquivalentModifierMask = [.command, .control]
-        viewMenu.addItem(withTitle: "放大", action: #selector(zoomIn), keyEquivalent: "+")
-        viewMenu.addItem(withTitle: "缩小", action: #selector(zoomOut), keyEquivalent: "-")
-        viewMenu.addItem(withTitle: "实际大小", action: #selector(zoomReset), keyEquivalent: "0")
-        viewItem.submenu = viewMenu
-
-        let winItem = NSMenuItem()
-        main.addItem(winItem)
-        let winMenu = NSMenu(title: "窗口")
-        winMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        winMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
-        winItem.submenu = winMenu
-        NSApp.windowsMenu = winMenu
-
-        NSApp.mainMenu = main
-    }
-
-    /* ───────── 窗口 ───────── */
-
-    func buildWindow() {
-        /* 默认窗口刻意比屏幕小一圈（不铺满、不挡用户其它窗口）：
-           首次启动 1280×800 居中偏上；用户自己拖动/缩放后会被记住。 */
-        let vis = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let w = min(1280.0, max(1000.0, vis.width - 200))
-        let h = min(800.0, max(660.0, vis.height - 200))
-        let rect = NSRect(x: vis.minX + (vis.width - w) / 2,
-                          y: vis.minY + vis.height - h - 60,
-                          width: w, height: h)
-
-        window = NSWindow(contentRect: rect,
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-                          backing: .buffered,
-                          defer: false)
-        window.title = APP_TITLE
-        window.minSize = NSSize(width: 1000, height: 660)
-        /* 有历史尺寸就用历史，否则用上面算好的小窗；
-           同时夹紧历史里可能存下的"铺满屏幕"尺寸（旧版本留下的） */
-        let restored = window.setFrameAutosaveName("TongHuaKuiMainWindowV3")
-        if restored {
-            var f = window.frame
-            let maxW = vis.width - 120, maxH = vis.height - 120
-            if f.width > maxW || f.height > maxH || f.minX < vis.minX || f.minY < vis.minY {
-                f.size = NSSize(width: min(f.width, maxW), height: min(f.height, maxH))
-                f.origin = NSPoint(x: max(f.minX, vis.minX + 40), y: max(f.minY, vis.minY + 40))
-                window.setFrame(f, display: false)
-            }
-        } else {
-            window.setContentSize(NSSize(width: w, height: h))
-            window.setFrameOrigin(NSPoint(x: rect.minX, y: rect.minY))
+    var body: some View {
+        ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+            row(index, item)
         }
-        /* 网页铺满整个窗口（含标题栏区域），红绿灯浮在网页顶栏之上：
-           网页左侧预留 84px 给红绿灯（见 client/css/app.css 的 body.app-mac 规则），
-           拖动窗口由网页顶栏通过 JS↔原生桥实现（见 handleBridge 的 drag）。 */
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = false
-        window.backgroundColor = NSColor(calibratedRed: 0.07, green: 0.10, blue: 0.16, alpha: 1.0)
+    }
+}
 
-        let cfg = WKWebViewConfiguration()
-        cfg.preferences.setValue(true, forKey: "developerExtrasEnabled")
-        cfg.defaultWebpagePreferences.allowsContentJavaScript = true
-        cfg.websiteDataStore = .default()
-        let b = Bridge()
-        b.app = self
-        cfg.userContentController.add(b, name: "ths")
-        bridge = b
+struct Panel<Content: View>: View {
+    let title: String
+    let content: Content
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.system(size: 12, weight: .semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 9).frame(height: 25)
+                .background(terminalHeader)
+            Divider()
+            VStack(alignment: .leading, spacing: 8) { content }
+                .padding(9).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(terminalPaper)
+        .overlay(Rectangle().strokeBorder(terminalLine.opacity(0.7)))
+    }
+}
 
-        /* 把网页 console.* 转发到应用日志，便于真机排查 UI 问题 */
-        let lb = LogBridge()
-        lb.app = self
-        cfg.userContentController.add(lb, name: "thsLog")
-        logBridge = lb
-        let hook = """
-        (function(){
-          function send(level, args){
-            try {
-              var s = Array.prototype.map.call(args, function(a){
-                try { return (a && typeof a === 'object') ? JSON.stringify(a) : String(a); }
-                catch(e){ return String(a); }
-              }).join(' ');
-              window.webkit.messageHandlers.thsLog.postMessage(level + ' ' + s);
-            } catch(e){}
-          }
-          ['log','warn','error','info'].forEach(function(k){
-            var orig = console[k] ? console[k].bind(console) : function(){};
-            console[k] = function(){ send(k.toUpperCase(), arguments); try { orig.apply(null, arguments); } catch(e){} };
-          });
-        })();
-        """
-        cfg.userContentController.addUserScript(
-            WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+struct GameView: View {
+    @ObservedObject var game: GameSession
+    @State private var showAdmin = false
+    @State private var confirmLeave = false
+    @AppStorage("terminalDark") private var terminalDark = false
 
-        /* 用「容器 + Auto Layout」装配：webView 永远精确等于内容区，
-           不再手算 frame，避免窗口缩放/标题栏差异导致网页视图高度不对。 */
-        let container = NSView(frame: window.contentView?.bounds ?? rect)
-        container.autoresizingMask = [.width, .height]
-        window.contentView = container
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable().frame(width: 24, height: 24).accessibilityHidden(true)
+                Text("同花损").font(.system(size: 14, weight: .semibold))
+                Text("模拟行情终端").font(.system(size: 11)).foregroundColor(.white.opacity(0.75))
+                Spacer()
+                Button(terminalDark ? "日间" : "夜间") { terminalDark.toggle() }.buttonStyle(.plain).keyboardShortcut("d")
+                if game.page != .login {
+                    Text(game.player.text("nick") + " · " + game.player.text("tier"))
+                        .foregroundColor(.white.opacity(0.85))
+                    Button("运维控制台") { showAdmin = true }.buttonStyle(.plain).disabled(!game.connected)
+                    Button(game.page == .trade ? "弃赛" : "退出登录") {
+                        if game.page == .trade { confirmLeave = true }
+                        else { game.logout() }
+                    }.buttonStyle(.plain)
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundColor(.white)
+            .padding(.horizontal, 11).frame(height: 34)
+            .background(LinearGradient(colors: [terminalBlue, terminalNavy], startPoint: .top, endPoint: .bottom))
+            Divider()
+            Group {
+                switch game.page {
+                case .login: login
+                case .lobby: LobbyView(game: game)
+                case .trade: TradeView(game: game)
+                case .result: ResultView(game: game)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            HStack {
+                Circle().fill(game.connected ? Color.green : .secondary).frame(width: 7, height: 7)
+                Text(game.status).lineLimit(1)
+                Spacer()
+                Text("v\(appVersion)")
+            }
+            .font(.caption).foregroundColor(.secondary)
+            .padding(.horizontal, 10).frame(height: 25).background(terminalHeader)
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+        .preferredColorScheme(terminalDark ? .dark : .light)
+        .sheet(isPresented: $showAdmin) { AdminView(game: game) }
+        .alert("确认弃赛？", isPresented: $confirmLeave) {
+            Button("弃赛", role: .destructive) { game.send("room:leave") }
+            Button("继续对局", role: .cancel) {}
+        } message: { Text("本局将按弃赛规则结算。") }
+        .alert("操作提示", isPresented: Binding(
+            get: { game.failure != nil },
+            set: { if !$0 { game.failure = nil } }
+        )) {
+            Button("好") { game.failure = nil }
+        } message: { Text(game.failure ?? "") }
+    }
 
-        webView = WKWebView(frame: .zero, configuration: cfg)
-        webView.translatesAutoresizingMaskIntoConstraints = false
-        webView.navigationDelegate = self
-        webView.allowsMagnification = true
-        webView.setValue(false, forKey: "drawsBackground")
-        container.addSubview(webView)
-        NSLayoutConstraint.activate([
-            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            webView.topAnchor.constraint(equalTo: container.topAnchor),
-            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    private var login: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("加入模拟市场").font(.system(size: 32, weight: .semibold))
+            Text("在本机与 AI 对战，或连接联机服务器。").foregroundColor(.secondary)
+            TextField("玩家昵称", text: $game.nickname)
+                .textFieldStyle(.roundedBorder).accessibilityLabel("玩家昵称")
+            TextField("服务器地址（留空启动本地游戏）", text: $game.serverAddress)
+                .textFieldStyle(.roundedBorder).accessibilityLabel("服务器地址")
+            HStack {
+                Button("进入游戏") { game.login() }
+                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .disabled(game.connecting || game.nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if game.connecting { ProgressView().controlSize(.small) }
+            }
+        }
+        .padding(18).frame(maxWidth: 420)
+        .background(terminalPaper).overlay(Rectangle().strokeBorder(terminalLine))
+    }
+}
+
+struct LobbyView: View {
+    @ObservedObject var game: GameSession
+    @State private var mode = "ffa"
+    @State private var capacity = 8
+    @State private var cash = 1_000_000
+    @State private var bots = true
+    @State private var chatText = ""
+    @State private var roomSearch = ""
+    @State private var joinCode = ""
+
+    private var currentPlayer: Packet {
+        game.room.rows("players").first { $0.text("id") == game.playerID } ?? [:]
+    }
+    private var canStart: Bool { game.room.text("status") == "waiting" && game.connected }
+    private var cashOptions: [Int] { game.config["startCashOptions"] as? [Int] ?? [100_000, 1_000_000, 5_000_000] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(game.room.isEmpty ? "对战大厅" : game.room.text("name"))
+                    .font(.title2.weight(.semibold))
+                if game.room.isEmpty {
+                    HStack(alignment: .top, spacing: 16) { createRoom; roomList }
+                } else {
+                    HStack(alignment: .top, spacing: 16) { currentRoom; chat }
+                }
+            }.padding(24)
+        }
+    }
+
+    private var createRoom: some View {
+        Panel("开一局") {
+            Picker("模式", selection: $mode) {
+                Text("1v1 单挑").tag("1v1")
+                Text("多人混战").tag("ffa")
+                Text("红蓝团战").tag("team")
+            }
+            if mode != "1v1" {
+                Picker("人数上限", selection: $capacity) {
+                    ForEach(game.config["playerCountOptions"] as? [Int] ?? [2, 4, 6, 8, 12, 16, 20, 24, 30], id: \.self) {
+                        Text("\($0) 人").tag($0)
+                    }
+                }
+            }
+            Picker("初始资金", selection: $cash) {
+                ForEach(cashOptions, id: \.self) { Text("\($0.formatted()) 元").tag($0) }
+            }
+            Toggle("允许 AI 补位", isOn: $bots)
+            HStack {
+                Button("快速匹配") { create("room:quick") }.buttonStyle(.borderedProminent)
+                Button("创建房间") { create("room:create") }
+            }.disabled(!game.connected)
+        }
+    }
+
+    private func create(_ message: String) {
+        game.send(message, [
+            "mode": mode, "maxPlayers": mode == "1v1" ? 2 : max(capacity, mode == "team" ? 4 : 2),
+            "startCash": cash, "fillBots": bots,
         ])
-
-        buildOverlay(container, rect)
-
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(webView)
     }
 
-    func buildOverlay(_ container: NSView, _ rect: NSRect) {
-        let w = rect.width, h = rect.height
-        overlay = NSView(frame: container.bounds)
-        overlay.autoresizingMask = [.width, .height]
-        overlay.wantsLayer = true
-        overlay.layer?.backgroundColor = NSColor(calibratedRed: 0.05, green: 0.07, blue: 0.10, alpha: 1.0).cgColor
-
-        let cx = w / 2
-
-        spinner = NSProgressIndicator(frame: NSRect(x: cx - 16, y: h / 2 + 54, width: 32, height: 32))
-        spinner.style = .spinning
-        spinner.controlSize = .regular
-        spinner.isIndeterminate = true
-        spinner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
-        spinner.startAnimation(nil)
-        overlay.addSubview(spinner)
-
-        statusLabel = NSTextField(labelWithString: "正在启动 同花损 …")
-        statusLabel.font = NSFont.boldSystemFont(ofSize: 20)
-        statusLabel.textColor = NSColor.white
-        statusLabel.alignment = .center
-        statusLabel.frame = NSRect(x: cx - 280, y: h / 2 + 8, width: 560, height: 30)
-        statusLabel.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
-        overlay.addSubview(statusLabel)
-
-        detailLabel = NSTextField(labelWithString: "首次启动会拉起本地行情服务端，请稍候…")
-        detailLabel.font = NSFont.systemFont(ofSize: 13)
-        detailLabel.textColor = NSColor(calibratedWhite: 0.72, alpha: 1.0)
-        detailLabel.alignment = .center
-        detailLabel.lineBreakMode = .byWordWrapping
-        detailLabel.maximumNumberOfLines = 6
-        detailLabel.frame = NSRect(x: cx - 320, y: h / 2 - 96, width: 640, height: 96)
-        detailLabel.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
-        overlay.addSubview(detailLabel)
-
-        retryButton = NSButton(frame: NSRect(x: cx - 60, y: h / 2 - 140, width: 120, height: 30))
-        retryButton.title = "重试"
-        retryButton.bezelStyle = .rounded
-        retryButton.target = self
-        retryButton.action = #selector(retryTapped)
-        retryButton.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
-        retryButton.isHidden = true
-        overlay.addSubview(retryButton)
-
-        container.addSubview(overlay)
-    }
-
-    /* ───────── 启动流程 ───────── */
-
-    func begin() {
-        loaded = false
-        retryButton?.isHidden = true
-        spinner?.startAnimation(nil)
-        statusLabel?.stringValue = "正在启动 同花损 …"
-        detailLabel?.textColor = NSColor(calibratedWhite: 0.72, alpha: 1.0)
-        detailLabel?.stringValue = "首次启动会拉起本地行情服务端，请稍候…"
-
-        pingServer { [weak self] alive in
-            guard let self = self else { return }
-            if alive {
-                self.attachedToExisting = true
-                self.setStatus("已连接到正在运行的服务端")
-                self.loadApp()
-            } else {
-                self.startServer()
+    private var roomList: some View {
+        Panel("可加入的房间") {
+            HStack {
+                TextField("按房号加入", text: $joinCode).onSubmit(joinByCode)
+                Button("加入", action: joinByCode).disabled(!game.connected || joinCode.isEmpty)
+                Button("刷新") { game.send("lobby:list") }
             }
-        }
-    }
-
-    func startServer() {
-        let candidates = nodeCandidates()
-        guard !candidates.isEmpty else {
-            showFatal("找不到 Node.js 运行时",
-                      detail: "本机既没有可用的内嵌 node，也没有安装 Node.js。\n请到 https://nodejs.org 安装 Node 20 LTS 后重试。")
-            return
-        }
-        let appDir = bundledAppDir()
-        let serverJS = appDir.appendingPathComponent("server/server.js").path
-        guard FileManager.default.fileExists(atPath: serverJS) else {
-            showFatal("应用资源不完整",
-                      detail: "找不到 \(serverJS)\n请重新执行 tools/build-macos-app.sh 构建。")
-            return
-        }
-
-        let proc = Process()
-        proc.arguments = [serverJS, "--port", String(APP_PORT), "--host", "127.0.0.1"]
-        proc.currentDirectoryURL = appDir
-        var env = ProcessInfo.processInfo.environment
-        env["THK_PORT"] = String(APP_PORT)
-        env["THK_HOST"] = "127.0.0.1"
-        env["THK_DATA"] = supportDir().appendingPathComponent("store.json").path
-        proc.environment = env
-
-        let lf = logFileURL()
-        openLogHandle()
-        if let fh = logHandle {
-            proc.standardOutput = fh
-            proc.standardError = fh
-        }
-
-        proc.terminationHandler = { [weak self] p in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if self.loaded || self.attachedToExisting { return }
-                self.showFatal("服务端进程意外退出（退出码 \(p.terminationStatus)）",
-                              detail: "日志文件：\(lf.path)")
+            TextField("筛选房间或房主", text: $roomSearch)
+            let available = game.rooms.filter { room in
+                roomSearch.isEmpty || [room.text("name"), room.text("hostNick"), room.text("id")]
+                    .contains { $0.localizedCaseInsensitiveContains(roomSearch) }
             }
-        }
-
-        var launched = false
-        var lastError = ""
-        for node in candidates {
-            proc.executableURL = URL(fileURLWithPath: node)
-            do { try proc.run(); launched = true; break }
-            catch { lastError = "\(node)\n  → \(error.localizedDescription)" }
-        }
-        guard launched else {
-            showFatal("无法启动服务端",
-                      detail: (lastError.isEmpty ? "所有候选 Node 都无法执行。" : lastError) +
-                              "\n\n已尝试：\n" + candidates.joined(separator: "\n"))
-            return
-        }
-        serverProcess = proc
-        setStatus("正在启动本地行情服务端…")
-        startPolling()
-    }
-
-    func startPolling() {
-        waitedTicks = 0
-        pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] timer in
-            guard let self = self else { timer.invalidate(); return }
-            self.waitedTicks += 1
-            self.pingServer { alive in
-                if alive {
-                    timer.invalidate()
-                    self.setStatus("服务端就绪，正在载入界面…")
-                    self.loadApp()
-                } else if self.waitedTicks > 100 {
-                    timer.invalidate()
-                    self.showFatal("服务端启动超时",
-                                  detail: "等待超过 30 秒仍未就绪。\n日志文件：\(logFileURL().path)")
-                } else if self.waitedTicks % 7 == 0 {
-                    self.detailLabel?.stringValue = "服务端启动中… 已等待 \(Int(Double(self.waitedTicks) * 0.3)) 秒"
+            if available.isEmpty { Text("暂无符合条件的房间").foregroundColor(.secondary) }
+            PacketRows(items: available) { _, room in
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(room.text("name")).fontWeight(.medium)
+                        Text("\(modes[room.text("mode")] ?? room.text("mode")) · \(room.int("playerCount"))/\(room.int("maxPlayers")) 人")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("加入") { game.send("room:join", ["roomId": room.text("id")]) }
+                        .disabled(room.text("status") != "waiting" || !game.connected)
                 }
             }
         }
     }
 
-    func pingServer(_ done: @escaping (Bool) -> Void) {
-        guard let url = URL(string: "http://127.0.0.1:\(APP_PORT)/index.html") else { done(false); return }
-        var req = URLRequest(url: url)
-        req.timeoutInterval = 1.0
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        URLSession.shared.dataTask(with: req) { _, resp, _ in
-            let ok = (resp as? HTTPURLResponse)?.statusCode == 200
-            DispatchQueue.main.async { done(ok) }
-        }.resume()
+    private func joinByCode() {
+        let id = joinCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !id.isEmpty { game.send("room:join", ["roomId": id]) }
     }
 
-    func loadApp() {
-        /* real=1：桌面版默认连"本机真实服务端"，而不是前端内置的演示数据 */
-        guard let url = URL(string: "http://127.0.0.1:\(APP_PORT)/index.html?real=1") else { return }
-        webView.load(URLRequest(url: url))
-    }
-
-    func hideOverlay() {
-        guard overlay.superview != nil else { return }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.28
-            self.overlay.animator().alphaValue = 0.0
-        }, completionHandler: {
-            self.overlay.removeFromSuperview()
-        })
-    }
-
-    func stopServer() {
-        guard !attachedToExisting else { return }
-        if let p = serverProcess, p.isRunning { p.terminate() }
-        serverProcess = nil
-    }
-
-    /* ───────── Node 探测 ───────── */
-
-    func nodeCandidates() -> [String] {
-        let fm = FileManager.default
-        var out: [String] = []
-
-        let bundled = resourceDir().appendingPathComponent("node").path
-        if fm.isExecutableFile(atPath: bundled) { out.append(bundled) }
-
-        for p in ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "/opt/local/bin/node"] {
-            if fm.isExecutableFile(atPath: p) { out.append(p) }
-        }
-
-        let nvm = fm.homeDirectoryForCurrentUser.appendingPathComponent(".nvm/versions/node").path
-        if let vers = try? fm.contentsOfDirectory(atPath: nvm) {
-            for v in vers.sorted().reversed() {
-                let p = "\(nvm)/\(v)/bin/node"
-                if fm.isExecutableFile(atPath: p) { out.append(p) }
+    private var currentRoom: some View {
+        Panel("房间成员") {
+            Text("\(modes[game.room.text("mode")] ?? "") · \(game.room.rows("players").count)/\(game.room.int("maxPlayers")) 人")
+                .foregroundColor(.secondary)
+            PacketRows(items: game.room.rows("players")) { _, player in
+                HStack {
+                    Text(player.text("nick"))
+                    if player.flag("isHost") { Text("房主").font(.caption).foregroundColor(.secondary) }
+                    if player.flag("isBot") { Text("AI").font(.caption).foregroundColor(.secondary) }
+                    Spacer()
+                    Text(player.flag("ready") ? "已准备" : "未准备").font(.caption)
+                    if currentPlayer.flag("isHost"), player.text("id") != game.playerID, !player.flag("isBot"), canStart {
+                        Button("移出") { game.send("room:kick", ["playerId": player.text("id")]) }
+                    }
+                }
+            }
+            HStack {
+                if game.room.text("status") == "countdown" {
+                    Text("\(game.room.int("countdown")) 秒后开盘").foregroundColor(.secondary)
+                } else {
+                    Button(currentPlayer.flag("ready") ? "取消准备" : "准备") {
+                        game.send("room:ready", ["ready": !currentPlayer.flag("ready")])
+                    }.disabled(!canStart)
+                    if currentPlayer.flag("isHost") {
+                        Button("开始游戏") { game.send("room:start") }.buttonStyle(.borderedProminent)
+                            .disabled(!canStart)
+                    }
+                }
+                Button("离开房间") { game.send("room:leave") }.disabled(!game.connected)
             }
         }
+    }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-lc", "command -v node"]
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = Pipe()
-        if (try? proc.run()) != nil {
-            proc.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            if let s = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !s.isEmpty, fm.isExecutableFile(atPath: s), !out.contains(s) {
-                out.append(s)
+    private var chat: some View {
+        Panel("房间聊天") { ChatView(game: game, draft: $chatText) }
+    }
+}
+
+struct ChatView: View {
+    @ObservedObject var game: GameSession
+    @Binding var draft: String
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 7) {
+                PacketRows(items: game.chat) { _, message in
+                    Text("\(message.text("nick", "系统"))：\(message.text("text"))").textSelection(.enabled)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.frame(minHeight: 90, maxHeight: 240)
+        HStack {
+            TextField("发送消息", text: $draft).onSubmit(send)
+            Button("发送", action: send).disabled(!game.connected || draft.isEmpty)
+        }
+    }
+
+    private func send() {
+        let message = String(draft.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+        guard !message.isEmpty, game.connected else { return }
+        game.send("room:chat", ["text": message])
+        draft = ""
+    }
+}
+
+struct TradeView: View {
+    @ObservedObject var game: GameSession
+    @State private var stockID = ""
+    @State private var search = ""
+    @State private var onlyFavorites = false
+    @State private var marketFilter = ""
+    @State private var sortKey = "涨幅"
+    @State private var showTools = false
+    @State private var actionTitle = ""
+    @State private var actionDetail = ""
+    @State private var pendingCommands: [(String, Packet)] = []
+    @State private var confirmAction = false
+    @State private var batchTask: Task<Void, Never>?
+    @FocusState private var focusField: InputFocus?
+    @AppStorage("confirmSimulatedOrder") private var confirmOrder = true
+    @AppStorage("chartShowMA") private var showMA = true
+    @AppStorage("chartShowVolume") private var showVolume = true
+    @AppStorage("chartShowMACD") private var showMACD = true
+
+    private enum InputFocus: Hashable { case search, price, quantity }
+    @AppStorage("favoriteStocks") private var favorites = ""
+    @State private var timeframe = "1d"
+    @State private var barCount = 90
+    @State private var historyOffset = 0
+    @State private var side = "buy"
+    @State private var orderType = "limit"
+    @State private var price = ""
+    @State private var quantity = ""
+    @State private var tab = "持仓"
+    @State private var draft = ""
+    @State private var showAdvice = false
+
+    private var stock: Packet { game.stocks.first { $0.text("id") == stockID } ?? [:] }
+    private var quote: Packet { game.quotes[stockID] ?? [:] }
+    private var last: Double { quote.number("p") > 0 ? quote.number("p") : stock.number("prevClose") }
+    private var selectedMatches: [Packet] {
+        game.stocks.filter { row in
+            let text = [row.text("id"), row.text("name"), row.text("sector"), row.text("pinyin")].joined(separator: " ")
+            return (!onlyFavorites || isFavorite(row.text("id"))) &&
+                (marketFilter.isEmpty || marketFilter == row.text("market")) &&
+                (search.isEmpty || text.localizedCaseInsensitiveContains(search))
+        }.sorted { a, b in
+            let aID = a.text("id"), bID = b.text("id")
+            let lhs = game.quotes[aID] ?? [:], rhs = game.quotes[bID] ?? [:]
+            if sortKey == "代码" { return aID < bID }
+            let x = sortValue(a, lhs)
+            let y = sortValue(b, rhs)
+            return x == y ? aID < bID : x > y
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            tradeToolbar
+            Divider()
+            VSplitView {
+                HSplitView {
+                    market.frame(minWidth: 222, idealWidth: 240, maxWidth: 270)
+                    instrument.frame(minWidth: 430, maxWidth: .infinity, maxHeight: .infinity).layoutPriority(1)
+                    ScrollView {
+                        VStack(spacing: 6) { orderBook; orderEntry; tradeTape }.padding(5)
+                    }.frame(minWidth: 210, idealWidth: 224, maxWidth: 246)
+                }
+                .frame(minHeight: 376, idealHeight: 490)
+                account.frame(minHeight: 118, idealHeight: 155, maxHeight: 225)
+            }
+            Divider()
+            HStack(spacing: 13) {
+                PacketRows(items: game.indices) { _, index in
+                    Text("\(index.text("n")) \(money(index.number("v"))) \(pct(index.number("pct")))")
+                        .monospacedDigit().foregroundColor(movement(index.number("pct")))
+                }
+                Spacer()
+                if !game.marketStatus.isEmpty { Text(game.marketStatus).foregroundColor(.orange) }
+                Text(game.clock).monospacedDigit()
+            }.font(.system(size: 11)).padding(.horizontal, 9).frame(height: 24).background(terminalHeader)
+        }
+        .controlSize(.small).font(.system(size: 12))
+        .onAppear { select(game.stocks.first?.text("id") ?? "") }
+        .onChange(of: game.match.text("id")) { _ in select(game.stocks.first?.text("id") ?? "") }
+        .onChange(of: timeframe) { _ in historyOffset = 0; requestChart() }
+        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in requestChart() }
+        .sheet(isPresented: $showAdvice) { advice }
+        .sheet(isPresented: $showTools) { toolsPanel }
+        .alert(actionTitle, isPresented: $confirmAction) {
+            Button("确认", role: .destructive) { runPending() }
+            Button("取消", role: .cancel) { pendingCommands = [] }
+        } message: { Text(actionDetail) }
+        .onDisappear { batchTask?.cancel() }
+    }
+
+    private var tradeToolbar: some View {
+        HStack(spacing: 7) {
+            Button("买入") { focusOrder("buy") }.foregroundColor(.red).keyboardShortcut(KeyEquivalent("\u{F704}"), modifiers: [])
+            Button("卖出") { focusOrder("sell") }.foregroundColor(.green).keyboardShortcut(KeyEquivalent("\u{F705}"), modifiers: [])
+            Button("撤单") { tab = "委托" }.keyboardShortcut(KeyEquivalent("\u{F706}"), modifiers: [])
+            Divider().frame(height: 15)
+            Button("持仓") { tab = "持仓" }.keyboardShortcut(KeyEquivalent("\u{F707}"), modifiers: [])
+            Button("委托") { tab = "委托" }.keyboardShortcut(KeyEquivalent("\u{F708}"), modifiers: [])
+            Button("成交") { tab = "成交" }.keyboardShortcut(KeyEquivalent("\u{F709}"), modifiers: [])
+            Button("排行") { tab = "排行" }
+            Button("资讯") { tab = "资讯" }
+            Menu("批量操作") {
+                Button("全部撤单", action: cancelAll)
+                Button("卖出可用模拟持仓", action: flatten)
+            }.disabled(!game.connected)
+            Button("设置 / 工具") { showTools = true }
+            Button("搜索") { focusField = .search }.keyboardShortcut("k")
+            Divider().frame(height: 15)
+            Button("AI 诊断", action: requestAdvice).disabled(stockID.isEmpty || !game.connected)
+            Spacer()
+            Text("模拟对局").foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 8).frame(height: 30).background(terminalHeader)
+    }
+
+    private func requestAdvice() {
+        game.send("ai:advice", ["stockId": stockID])
+        game.send("ai:advice")
+        showAdvice = true
+    }
+
+    private var market: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("行情报价").fontWeight(.semibold)
+                Spacer()
+                Text("\(selectedMatches.count) 只").foregroundColor(.secondary)
+            }.padding(.horizontal, 7).frame(height: 24).background(terminalHeader)
+            Divider()
+            HStack(spacing: 4) {
+                TextField("代码 / 名称 / 板块", text: $search).textFieldStyle(.roundedBorder).focused($focusField, equals: .search)
+                Toggle("自选", isOn: $onlyFavorites)
+            }.padding(4)
+            HStack(spacing: 4) {
+                Picker("市场", selection: $marketFilter) {
+                    Text("全部").tag("")
+                    Text("A 股").tag("cn")
+                    Text("美股").tag("us")
+                }
+                Picker("排序", selection: $sortKey) {
+                    ForEach(["涨幅", "代码", "现价", "成交量", "换手率", "涨速", "量比"], id: \.self) { Text($0) }
+                }
+            }.padding(.horizontal, 5).padding(.bottom, 4)
+            HStack(spacing: 4) {
+                Text("☆").frame(width: 16)
+                Text("代码").frame(width: 46, alignment: .leading)
+                Text("名称").frame(maxWidth: .infinity, alignment: .leading)
+                Text("现价").frame(width: 49, alignment: .trailing)
+                Text("涨跌%").frame(width: 50, alignment: .trailing)
+            }.font(.system(size: 10)).foregroundColor(.secondary)
+                .padding(.horizontal, 5).frame(height: 22).background(terminalHeader)
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    PacketRows(items: selectedMatches) { index, row in
+                        let id = row.text("id")
+                        let quote = game.quotes[id] ?? [:]
+                        let rate = change(for: quote)
+                        HStack(spacing: 4) {
+                            Button { toggleFavorite(id) } label: {
+                                Image(systemName: isFavorite(id) ? "star.fill" : "star")
+                                    .foregroundColor(isFavorite(id) ? .orange : .secondary)
+                            }.buttonStyle(.plain).frame(width: 16).accessibilityLabel("自选")
+                            Button {
+                                select(id)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(id).foregroundColor(.accentColor).lineLimit(1)
+                                        .frame(width: 46, alignment: .leading)
+                                    Text(row.text("name")).lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Text(quote.isEmpty ? "—" : money(quote.number("p")))
+                                        .foregroundColor(movement(rate)).frame(width: 49, alignment: .trailing)
+                                    Text(quote.isEmpty ? "—" : pct(rate))
+                                        .foregroundColor(movement(rate)).frame(width: 50, alignment: .trailing)
+                                }.monospacedDigit().frame(maxWidth: .infinity)
+                            }.buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 5).frame(height: 22)
+                        .background(id == stockID ? Color.accentColor.opacity(0.19) : index.isMultiple(of: 2) ? Color.clear : terminalStripe)
+                        Divider()
+                    }
+                }
+            }
+        }.background(terminalPaper)
+    }
+
+    private func isFavorite(_ id: String) -> Bool { favorites.split(separator: ",").contains(Substring(id)) }
+
+    private func toggleFavorite(_ id: String) {
+        var ids = Set(favorites.split(separator: ",").map(String.init))
+        if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
+        favorites = ids.sorted().joined(separator: ",")
+    }
+
+    private func sortValue(_ stock: Packet, _ quote: Packet) -> Double {
+        switch sortKey {
+        case "现价": return quote.number("p")
+        case "成交量": return quote.number("v")
+        case "换手率":
+            let floatValue = stock.number("floatMv")
+            return floatValue > 0 ? quote.number("v") * stock.number("prevClose") / floatValue : -1
+        case "涨速": return game.activity[stock.text("id")]?.speed ?? 0
+        case "量比": return game.activity[stock.text("id")]?.ratio ?? -1
+        default: return change(for: quote)
+        }
+    }
+
+    private func change(for quote: Packet) -> Double {
+        let previous = quote.number("pc")
+        return previous > 0 ? quote.number("p") / previous - 1 : 0
+    }
+
+    private func select(_ id: String) {
+        guard !id.isEmpty else { return }
+        stockID = id
+        historyOffset = 0
+        let last = (game.quotes[id] ?? [:]).number("p")
+        price = last > 0 ? money(last) : ""
+        requestChart()
+    }
+
+    private func requestChart() {
+        guard !stockID.isEmpty else { return }
+        game.send("kline:get", ["stockId": stockID, "tf": timeframe == "分时" ? "1m" : timeframe])
+    }
+
+    private var instrument: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Text(stock.text("name", "行情详情")).fontWeight(.semibold).lineLimit(1)
+                Text(stockID).foregroundColor(.accentColor).fixedSize()
+                Text(money(last)).font(.system(size: 14, weight: .semibold, design: .monospaced))
+                    .foregroundColor(movement(change(for: quote))).fixedSize()
+                Text(pct(change(for: quote))).foregroundColor(movement(change(for: quote))).fixedSize()
+                Spacer(minLength: 3)
+                Picker("周期", selection: $timeframe) {
+                    Text("分时").tag("分时")
+                    Text("1 分").tag("1m")
+                    Text("5 分").tag("5m")
+                    Text("15 分").tag("15m")
+                    Text("日 K").tag("1d")
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 174)
+            }.padding(.horizontal, 7).frame(height: 27).background(terminalHeader)
+            Divider()
+            HStack(spacing: 10) {
+                Text("开 \(money(quote.number("o")))  高 \(money(quote.number("h")))  低 \(money(quote.number("l")))")
+                Text("量 \(quote.int("v").formatted())")
+                Spacer()
+                Text(stock.text("sector"))
+            }.font(.system(size: 10)).foregroundColor(.secondary)
+                .padding(.horizontal, 7).frame(height: 22)
+            let chartBars = game.charts[stockID + "/" + (timeframe == "分时" ? "1m" : timeframe)] ?? []
+            if timeframe == "分时" {
+                IntradayChart(bars: chartBars).frame(minHeight: 245, maxHeight: .infinity).padding(.horizontal, 4)
+            } else {
+                let offset = min(max(0, chartBars.count - barCount), historyOffset)
+                CandleChart(bars: Array(chartBars.dropLast(offset).suffix(barCount)), showMA: showMA,
+                            showVolume: showVolume, showMACD: showMACD)
+                    .frame(minHeight: 214, maxHeight: .infinity).padding(.horizontal, 4)
+                HStack(spacing: 5) {
+                    Button("← 较早") { historyOffset = min(max(0, chartBars.count - barCount), offset + max(barCount / 3, 1)) }
+                        .disabled(chartBars.count <= barCount + offset)
+                    Button("较新 →") { historyOffset = max(0, offset - barCount / 3) }.disabled(offset == 0)
+                    Button("最新") { historyOffset = 0 }.disabled(offset == 0)
+                    Spacer()
+                    Button("缩小") { barCount = min(200, barCount + 20) }.disabled(barCount >= 200)
+                    Text("\(barCount) 根").font(.caption)
+                    Button("放大") { barCount = max(20, barCount - 20) }.disabled(barCount <= 20)
+                }.padding(.horizontal, 7).frame(height: 23).background(terminalHeader)
+            }
+        }.background(terminalPaper)
+    }
+
+    private var orderBook: some View {
+        Panel("五档盘口") {
+            depth("卖", rows: Array(quote.points("s").prefix(5).reversed()), color: .green, reverse: true)
+            HStack {
+                Text(money(last)).font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundColor(movement(change(for: quote)))
+                Spacer()
+                Text(pct(change(for: quote))).foregroundColor(movement(change(for: quote)))
+            }.padding(.vertical, 4)
+            Divider()
+            depth("买", rows: quote.points("b"), color: .red)
+        }
+    }
+
+    private func depth(_ title: String, rows: [[Double]], color: Color, reverse: Bool = false) -> some View {
+        let depthCap = max(rows.compactMap { $0.count >= 2 ? $0[1] : nil }.max() ?? 1, 1)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.prefix(5).enumerated()), id: \.offset) { index, row in
+                if row.count >= 2 {
+                    Button { price = money(row[0]); orderType = "limit" } label: {
+                        HStack {
+                            Text("\(title)\(reverse ? rows.count - index : index + 1)").foregroundColor(.secondary)
+                            Spacer()
+                            Text(money(row[0])).foregroundColor(color).frame(minWidth: 57, alignment: .trailing)
+                            Text(Int(row[1]).formatted()).foregroundColor(.secondary).frame(width: 48, alignment: .trailing)
+                        }.monospacedDigit().font(.caption).frame(height: 14)
+                        .padding(.horizontal, 3)
+                        .background(alignment: .trailing) {
+                            GeometryReader { g in
+                                color.opacity(0.095).frame(width: g.size.width * min(1, row[1] / depthCap))
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                            }
+                        }
+                    }.buttonStyle(.plain)
+                }
+            }
+        }.frame(maxWidth: .infinity)
+    }
+
+    private var orderEntry: some View {
+        Panel("模拟委托") {
+            Picker("方向", selection: $side) {
+                Text("买入").tag("buy")
+                Text("卖出").tag("sell")
+            }.pickerStyle(.segmented)
+            Picker("委托类型", selection: $orderType) {
+                Text("限价").tag("limit")
+                Text("市价").tag("market")
+            }
+            if orderType == "limit" {
+                HStack {
+                    Text("价格")
+                    TextField("限价（元）", text: $price).accessibilityLabel("限价（元）").focused($focusField, equals: .price)
+                }
+                HStack(spacing: 3) {
+                    ForEach(["涨停", "跌停", "买一", "卖一"], id: \.self) { selection in
+                        Button(selection) { fillPrice(selection) }
+                    }
+                }
+            }
+            HStack {
+                Text("数量")
+                TextField("数量（股）", text: $quantity).accessibilityLabel("数量（股）").focused($focusField, equals: .quantity)
+            }
+            HStack(spacing: 3) {
+                ForEach(["1/4", "1/3", "1/2", "全部"], id: \.self) { label in
+                    Button(label) { fillQuantity(["1/4": 0.25, "1/3": 1.0 / 3, "1/2": 0.5, "全部": 1][label] ?? 1) }
+                }
+            }
+            Text("可用资金 \(money(game.account.number("available")))")
+                .font(.caption).foregroundColor(.secondary)
+            Button(action: placeOrder) {
+                Text(side == "buy" ? "提交模拟买单" : "提交模拟卖单")
+                    .fontWeight(.semibold).foregroundColor(.white)
+                    .frame(maxWidth: .infinity).frame(height: 24)
+                    .background(side == "buy" ? Color.red : .green)
+            }.buttonStyle(.plain).disabled(stockID.isEmpty || !game.connected)
+        }
+    }
+
+    private func placeOrder() {
+        guard game.connected, !stockID.isEmpty else { return }
+        let lot = max(1, stock.int("lotSize"))
+        guard let qty = Int(quantity), qty > 0, qty % lot == 0 else {
+            game.failure = "数量须为 \(lot) 股的整数倍。"; return
+        }
+        var order: Packet = ["stockId": stockID, "side": side, "type": orderType, "qty": qty]
+        if orderType == "limit" {
+            guard let p = Double(price), p.isFinite, p > 0 else { game.failure = "请输入大于零的价格。"; return }
+            order["price"] = p
+        }
+        if confirmOrder {
+            prepare("确认模拟委托", "\(stock.text("name")) · \(side == "buy" ? "买入" : "卖出") \(qty) 股", [("order:place", order)])
+        } else { game.send("order:place", order) }
+    }
+
+    private func focusOrder(_ selection: String) {
+        side = selection
+        focusField = orderType == "limit" ? .price : .quantity
+    }
+
+    private func fillPrice(_ selection: String) {
+        let options: [String: Double] = ["涨停": quote.number("limitUp"), "跌停": quote.number("limitDown"),
+                       "买一": quote.points("b").first?.first ?? 0, "卖一": quote.points("s").first?.first ?? 0]
+        if let p = options[selection], p > 0 { price = money(p) }
+    }
+
+    private func fillQuantity(_ fraction: Double) {
+        let lot = max(1, stock.int("lotSize"))
+        let position = game.account.rows("positions").first { $0.text("i") == stockID } ?? [:]
+        let p = orderType == "limit" ? Double(price) ?? 0 : last
+        let possible = side == "sell" ? position.number("avail") : p > 0 ? game.account.number("available") / (p * 1.002) : 0
+        let proposed = (possible * fraction / Double(lot)).rounded(.down)
+        if proposed.isFinite && proposed >= 0 && proposed < Double(Int.max / lot) {
+            quantity = String(Int(proposed) * lot)
+        }
+    }
+
+    private var tradeTape: some View {
+        Panel("分时成交明细") {
+            if (game.tape[stockID] ?? []).isEmpty { Text("暂无逐笔成交").foregroundColor(.secondary) }
+            PacketRows(items: game.tape[stockID] ?? []) { _, trade in
+                HStack {
+                    Text(trade.text("time")).foregroundColor(.secondary)
+                    Spacer()
+                    Text(money(trade.number("p")))
+                    Text("\(trade.int("qty")) 股").foregroundColor(.secondary)
+                    Text(trade.int("dir") > 0 ? "买" : "卖").foregroundColor(trade.int("dir") > 0 ? .red : .green)
+                }.font(.caption.monospacedDigit())
             }
         }
-        return out
     }
 
-    /* ───────── 提示与状态 ───────── */
-
-    func setStatus(_ text: String) {
-        statusLabel?.stringValue = text
+    private func prepare(_ title: String, _ details: String, _ commands: [(String, Packet)]) {
+        guard game.connected else { return }
+        guard !commands.isEmpty else { game.failure = "当前没有符合条件的记录。"; return }
+        guard batchTask == nil else { game.failure = "上一批模拟指令仍在发送。"; return }
+        actionTitle = title
+        actionDetail = details
+        pendingCommands = commands
+        confirmAction = true
     }
 
-    func showFatal(_ title: String, detail: String) {
-        spinner?.stopAnimation(nil)
-        spinner?.isHidden = true
-        statusLabel?.stringValue = title
-        statusLabel?.textColor = NSColor(calibratedRed: 1.0, green: 0.42, blue: 0.45, alpha: 1.0)
-        detailLabel?.stringValue = detail
-        retryButton?.isHidden = false
+    private func cancelAll() {
+        let orders = game.account.rows("orders").filter { ["open", "partial"].contains($0.text("status")) }
+        prepare("全部撤单", "撤销 \(orders.count) 笔未完成的模拟委托。", orders.map { ("order:cancel", ["orderId": $0.text("id")]) })
     }
 
-    /* ───────── 动作 ───────── */
-
-    @objc func retryTapped() {
-        spinner?.isHidden = false
-        statusLabel?.textColor = NSColor.white
-        stopServer()
-        begin()
+    private func flatten() {
+        let positions = game.account.rows("positions").filter { $0.int("avail") > 0 }
+        prepare("批量卖出模拟持仓", "对 \(positions.count) 只虚构股票提交可卖数量的市价委托。仍以模拟撮合及 T+1 为准。",
+                positions.map { ("order:place", ["stockId": $0.text("i"), "side": "sell", "type": "market", "qty": $0.int("avail")]) })
     }
 
-    @objc func reloadPage() { webView.reload() }
-
-    @objc func restartServer() {
-        stopServer()
-        attachedToExisting = false
-        loaded = false
-        webView.superview?.addSubview(overlay)
-        overlay.alphaValue = 1.0
-        retryTapped()
-    }
-
-    @objc func toggleDevTools() {
-        if #available(macOS 13.3, *) {
-            if webView.isInspectable { webView.isInspectable = false } else { webView.isInspectable = true }
+    private func runPending() {
+        let commands = pendingCommands
+        pendingCommands = []
+        batchTask = Task { @MainActor in
+            defer { batchTask = nil }
+            for (type, packet) in commands {
+                guard !Task.isCancelled, game.connected, game.page == .trade else { return }
+                game.send(type, packet)
+                try? await Task.sleep(nanoseconds: 80_000_000)
+            }
         }
-        let js = "window.__THS_DEVTOOLS__=true;"
-        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    @objc func toggleFullScreen() { window.toggleFullScreen(nil) }
-    @objc func zoomIn() { webView.pageZoom = min(3.0, webView.pageZoom + 0.1) }
-    @objc func zoomOut() { webView.pageZoom = max(0.5, webView.pageZoom - 0.1) }
-    @objc func zoomReset() { webView.pageZoom = 1.0 }
+    private var toolsPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack { Text("设置与工具").font(.headline); Spacer(); Button("完成") { showTools = false } }
+            Panel("模拟交易设置") {
+                Toggle("提交委托前二次确认", isOn: $confirmOrder)
+                let fee = game.config.object("fee")
+                Text("佣金 \(String(format: "%.3f%%", fee.number("commissionRate") * 100)) · 最低 \(money(fee.number("commissionMin"))) 元")
+                Text("卖出印花税 \(pct(fee.number("stampTax"))) · 过户费 \(String(format: "%.3f%%", fee.number("transferFee") * 100))")
+                Text("按整手委托。当天买入的模拟持仓按 T+1 解冻。").foregroundColor(.secondary)
+            }
+            Panel("图表显示") {
+                Toggle("均线", isOn: $showMA)
+                Toggle("成交量", isOn: $showVolume)
+                Toggle("MACD", isOn: $showMACD)
+            }
+            Panel("对局工具") {
+                HStack {
+                    Button("复制当前行情", action: copyQuote)
+                    Button("导出成交 CSV") { exportCSV(rank: false) }
+                    Button("导出排行 CSV") { exportCSV(rank: true) }
+                }
+                Text("已完成 \(game.account.rows("trades").count) 笔模拟成交 · 持仓 \(game.account.rows("positions").count) 只")
+                    .foregroundColor(.secondary)
+            }
+        }.padding(16).frame(width: 500)
+    }
 
-    /** 直接把 WKWebView 的渲染结果存成 PNG（排查 UI 问题/晒图用，不受截图权限影响） */
-    @objc func saveSnapshot() {
-        let cfg = WKSnapshotConfiguration()
-        webView.takeSnapshot(with: cfg) { [weak self] image, error in
-            guard let image = image,
-                  let tiff = image.tiffRepresentation,
-                  let rep = NSBitmapImageRep(data: tiff),
-                  let png = rep.representation(using: .png, properties: [:]) else {
-                self?.toast("截图失败：\(error?.localizedDescription ?? "未知错误")")
+    private func copyQuote() {
+        let line = "\(stock.text("name")) \(stockID) · \(money(last)) · \(pct(change(for: quote)))"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(line, forType: .string)
+        game.status = "已复制模拟行情"
+    }
+
+    private func exportCSV(rank: Bool) {
+        let rows = rank ? game.ranking : game.account.rows("trades")
+        guard !rows.isEmpty else { game.failure = "当前没有可导出的记录。"; return }
+        let name = rank ? "本局排行" : "模拟成交"
+        let header = rank ? ["名次", "玩家", "资产", "收益率"] : ["代码", "方向", "股数", "价格", "手续费"]
+        let lines = rows.enumerated().map { index, row in
+            if rank { return [String(index + 1), row.text("nick"), money(row.number("assets")), pct(row.number("returnPct"))] }
+            return [row.text("i"), row.text("side"), String(row.int("qty")), money(row.number("price")), money(row.number("fee"))]
+        }
+        let csv = ([header] + lines).map { fields in
+            fields.map { field in
+                let safe = field.first.map { "=+-@".contains($0) && Double(field.replacingOccurrences(of: "%", with: "")) == nil } == true
+                    ? "'" + field : field
+                return "\"" + safe.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            }.joined(separator: ",")
+        }.joined(separator: "\r\n")
+        let save = NSSavePanel()
+        save.nameFieldStringValue = "同花损-\(name).csv"
+        save.allowedContentTypes = [.commaSeparatedText]
+        if save.runModal() == .OK, let url = save.url {
+            do { try ("\u{FEFF}" + csv).write(to: url, atomically: true, encoding: .utf8); game.status = "已导出 \(name)" }
+            catch { game.failure = error.localizedDescription }
+        }
+    }
+
+
+    private var account: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 20) {
+                stat("总资产", game.account.number("totalAssets"))
+                stat("可用资金", game.account.number("available"))
+                stat("浮动盈亏", game.account.number("pnl"))
+                Spacer()
+                Picker("详情", selection: $tab) {
+                    ForEach(["持仓", "委托", "成交", "资金", "排行", "资讯", "聊天"], id: \.self) { Text($0) }
+                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 355)
+            }.padding(.horizontal, 8).frame(height: 30).background(terminalHeader)
+            Divider()
+            ScrollView { VStack(alignment: .leading, spacing: 0) {
+                switch tab {
+                case "持仓":
+                    dataRows(game.account.rows("positions")) { row in
+                        Text("\(row.text("name", row.text("i"))) · \(row.int("qty")) 股 · 可卖 \(row.int("avail")) 股")
+                        Spacer()
+                        Text(money(row.number("pnl"))).foregroundColor(movement(row.number("pnl")))
+                    }
+                case "委托":
+                    dataRows(game.account.rows("orders")) { row in
+                        Text("\(row.text("i")) · \(row.text("side") == "buy" ? "买入" : "卖出") \(row.int("qty")) 股")
+                        Spacer()
+                        let state = row.text("status")
+                        Text(["open": "挂单中", "partial": "部分成交", "filled": "已成交", "canceled": "已撤单", "rejected": "已拒绝"][state] ?? state)
+                        if ["open", "partial"].contains(state) {
+                            Button("撤单") { game.send("order:cancel", ["orderId": row.text("id")]) }.disabled(!game.connected)
+                        }
+                    }
+                case "成交":
+                    dataRows(game.account.rows("trades")) { row in
+                        Text("\(row.text("name", row.text("i"))) · \(row.int("qty")) 股 @ \(money(row.number("price")))")
+                        Spacer()
+                        Text("费用 \(money(row.number("fee")))")
+                    }
+                case "资金":
+                    HStack(spacing: 18) {
+                        stat("现金", game.account.number("cash"))
+                        stat("冻结", game.account.number("frozen"))
+                        stat("持仓市值", game.account.number("marketValue"))
+                        stat("总资产", game.account.number("totalAssets"))
+                    }.padding(.vertical, 8)
+                case "排行":
+                    dataRows(game.ranking) { row in
+                        Text(row.text("nick"))
+                        Spacer()
+                        Text(money(row.number("assets")))
+                        Text(pct(row.number("returnPct"))).foregroundColor(movement(row.number("returnPct")))
+                    }
+                case "资讯":
+                    dataRows(game.news) { row in
+                        DisclosureGroup(row.text("title")) { Text(row.text("body")).foregroundColor(.secondary) }
+                    }
+                default:
+                    ChatView(game: game, draft: $draft)
+                }
+            }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading) }
+        }.background(terminalPaper)
+    }
+
+    private func stat(_ label: String, _ value: Double) -> some View {
+        HStack(spacing: 4) {
+            Text(label).font(.caption).foregroundColor(.secondary)
+            Text(money(value)).font(.system(size: 11, weight: .semibold, design: .monospaced))
+        }
+    }
+
+    private func dataRows<Content: View>(_ rows: [Packet], @ViewBuilder content: @escaping (Packet) -> Content) -> some View {
+        VStack(alignment: .leading) {
+            if rows.isEmpty { Text("暂无数据").foregroundColor(.secondary) }
+            PacketRows(items: rows) { index, row in
+                HStack { content(row) }.padding(.horizontal, 4).padding(.vertical, 3)
+                    .frame(minHeight: 21).background(index.isMultiple(of: 2) ? Color.clear : terminalStripe)
+                Divider()
+            }
+        }
+    }
+
+    private var advice: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack { Text("模拟盘 AI 诊断").font(.title2); Spacer(); Button("完成") { showAdvice = false } }
+                Panel(stock.text("name")) {
+                    if game.advice.text("stockId") == stockID {
+                        Text(game.advice.text("summary"))
+                        Text("模拟评分 \(game.advice.int("score")) / 100 · \(game.advice.text("ratingText"))")
+                            .font(.headline)
+                        let breakdown = game.advice.object("breakdown")
+                        Text("估值 \(breakdown.int("valuation")) · 趋势 \(breakdown.int("trend")) · 动量 \(breakdown.int("momentum")) · 量能 \(breakdown.int("volume")) · 盘口 \(breakdown.int("orderbook")) · 风险 \(breakdown.int("risk"))")
+                            .font(.caption).foregroundColor(.secondary)
+                        PacketRows(items: game.advice.rows("signals")) { _, signal in
+                            Text("\(signal.text("k"))：\(signal.text("v"))").foregroundColor(.secondary)
+                        }
+                        if let risks = game.advice["risks"] as? [String], !risks.isEmpty {
+                            Text(risks.joined(separator: "；")).foregroundColor(.secondary)
+                        }
+                    } else { ProgressView() }
+                }
+                if !game.marketAdvice.isEmpty {
+                    Panel("大盘观点") { Text(game.marketAdvice.text("summary")) }
+                }
+            }.padding(22)
+        }.frame(width: 560, height: 450)
+    }
+}
+
+struct IntradayChart: View {
+    let bars: [[Double]]
+
+    var body: some View {
+        let valid = bars.filter { $0.count >= 6 }
+        let start = valid.indices.dropFirst().last { valid[$0][0] - valid[$0 - 1][0] > 3_600_000 } ?? 0
+        let session = Array(valid.dropFirst(start).suffix(120))
+        return Canvas { context, size in
+            guard !session.isEmpty else {
+                context.draw(Text("等待分时数据").foregroundColor(.secondary), at: CGPoint(x: size.width / 2, y: size.height / 2))
                 return
             }
-            let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Desktop")
-            let url = dir.appendingPathComponent("同花损-界面截图.png")
-            do {
-                try png.write(to: url)
-                self?.toast("已保存到桌面：同花损-界面截图.png")
-            } catch {
-                self?.toast("保存失败：\(error.localizedDescription)")
+            let values = session.map { $0[4] }
+            let low = values.min() ?? 0
+            let span = max((values.max() ?? 0) - low, 0.01)
+            var path = Path()
+            for (index, value) in values.enumerated() {
+                let pos = CGPoint(x: 6 + (size.width - 50) * Double(index) / Double(max(1, values.count - 1)),
+                                  y: 10 + (size.height - 35) * (1 - (value - low) / span))
+                if index == 0 { path.move(to: pos) } else { path.addLine(to: pos) }
             }
-        }
-    }
-
-    /** 应用内轻提示（用系统通知） */
-    func toast(_ text: String) {
-        appendClientLog("[app] " + text)
-        let n = NSUserNotification()
-        n.title = APP_TITLE
-        n.informativeText = text
-        NSUserNotificationCenter.default.deliver(n)
-    }
-
-    @objc func openDataDir() { NSWorkspace.shared.open(supportDir()) }
-    @objc func openLog() { NSWorkspace.shared.open(logFileURL()) }
-
-    /** 打开（或复用）应用日志文件句柄：网页 console 与内嵌服务端都写这里 */
-    func openLogHandle() {
-        if logHandle != nil { return }
-        let lf = logFileURL()
-        if !FileManager.default.fileExists(atPath: lf.path) {
-            FileManager.default.createFile(atPath: lf.path, contents: nil)
-        }
-        if let fh = try? FileHandle(forWritingTo: lf) {
-            fh.seekToEndOfFile()
-            logHandle = fh
-        }
-    }
-
-    /** 网页 console → 应用日志 */
-    func appendClientLog(_ text: String) {
-        guard let fh = logHandle else { return }
-        let line = "[web] \(text)\n"
-        if let d = line.data(using: .utf8) { fh.write(d) }
-    }
-
-    /* 网页里的假窗口按钮（─ □ ✕ / 顶栏拖动）在 .app 内控制真实窗口 */
-    func handleBridge(_ body: [String: Any]) {
-        let action = (body["action"] as? String) ?? ""
-        switch action {
-        case "drag":
-            /* 网页顶栏拖动 → 移动真窗口（屏幕坐标 Y 向下，Cocoa Y 向上，故取负） */
-            let dx = (body["dx"] as? NSNumber)?.doubleValue ?? 0
-            let dy = (body["dy"] as? NSNumber)?.doubleValue ?? 0
-            var o = window.frame.origin
-            o.x += CGFloat(dx)
-            o.y -= CGFloat(dy)
-            window.setFrameOrigin(o)
-        case "minimize": window.miniaturize(nil)
-        case "maximize": window.zoom(nil)   // NSWindow.zoom 本身就是切换
-        case "fullscreen": window.toggleFullScreen(nil)
-        case "reload": reloadPage()
-        case "close": NSApp.terminate(nil)
-        default: break
-        }
-    }
-
-    @objc func showAbout() {
-        let a = NSAlert()
-        a.messageText = "同花损 TongHuaSun \(APP_VERSION)"
-        a.informativeText = """
-        同样的行情，不同的亏损。
-
-        一个模仿 Windows 完全版同花顺界面的
-        多人联网股票交易商业模拟对战游戏。
-
-        服务端：内嵌 Node.js（零 npm 依赖）
-        客户端：本机 http://127.0.0.1:\(APP_PORT)
-        数据目录：~/Library/Application Support/TongHuaKui
-
-        本游戏所有股票代码、名称、行情、新闻均为虚构，
-        与真实市场无关，不构成任何投资建议。
-        """
-        a.addButton(withTitle: "知道了")
-        a.runModal()
-    }
-
-    /* ───────── WKNavigationDelegate ───────── */
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if !loaded {
-            loaded = true
-            hideOverlay()
-        }
-    }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if !loaded { showFatal("界面载入失败", detail: error.localizedDescription) }
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if !loaded { showFatal("界面载入失败", detail: error.localizedDescription) }
-    }
-
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
-                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if let url = navigationAction.request.url,
-           let host = url.host,
-           host != "127.0.0.1" && host != "localhost" {
-            NSWorkspace.shared.open(url)
-            decisionHandler(.cancel)
-            return
-        }
-        decisionHandler(.allow)
+            context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm"
+            for tick in 0...4 {
+                let center = 8 + (size.width - 50) * Double(tick) / 4
+                let y = 10 + (size.height - 35) * Double(tick) / 4
+                var grid = Path()
+                grid.move(to: CGPoint(x: 6, y: y))
+                grid.addLine(to: CGPoint(x: size.width - 40, y: y))
+                context.stroke(grid, with: .color(terminalLine.opacity(0.55)), style: StrokeStyle(lineWidth: 0.5, dash: [3, 2]))
+                context.draw(Text(money(low + span * (1 - Double(tick) / 4))).font(.system(size: 9)).foregroundColor(.secondary),
+                             at: CGPoint(x: size.width - 38, y: y), anchor: .leading)
+                let i = (session.count - 1) * tick / 4
+                context.draw(Text(formatter.string(from: Date(timeIntervalSince1970: session[i][0] / 1000))).font(.system(size: 9)),
+                             at: CGPoint(x: max(18, center), y: size.height - 12))
+            }
+        }.accessibilityLabel("模拟行情分时图")
     }
 }
 
-/* ═══════════════ 网页 console → 应用日志 ═══════════════ */
 
-final class LogBridge: NSObject, WKScriptMessageHandler {
-    weak var app: AppDelegate?
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        app?.appendClientLog(String(describing: message.body))
+struct CandleChart: View {
+    let bars: [[Double]]
+    let showMA: Bool
+    let showVolume: Bool
+    let showMACD: Bool
+    var body: some View {
+        if bars.isEmpty {
+            Text("等待行情数据").frame(maxWidth: .infinity, maxHeight: .infinity).foregroundColor(.secondary)
+        } else {
+            Canvas { context, size in
+                let valid = bars.filter { $0.count >= 6 }
+                let low = valid.map { $0[3] }.min() ?? 0
+                let high = valid.map { $0[2] }.max() ?? 1
+                let span = max(high - low, 0.01)
+                let right = max(1, size.width - 53)
+                let subplot = size.height * 0.18
+                let priceHeight = max(30, size.height - 28 - (showVolume ? subplot : 0) - (showMACD ? subplot : 0))
+                let volumeTop = priceHeight + 10
+                let volumeBottom = volumeTop + (showVolume ? subplot : 0)
+                let indicatorTop = volumeBottom
+                let indicatorBottom = size.height - 20
+                let peakVolume = max(1, valid.map { $0[5] }.max() ?? 1)
+                let step = right / CGFloat(max(1, valid.count))
+                let y: (Double) -> CGFloat = { 6 + (1 - ($0 - low) / span) * priceHeight }
+                let x: (Int) -> CGFloat = { (CGFloat($0) + 0.5) * step }
+
+                func line(_ from: CGPoint, _ to: CGPoint, color: Color, width: CGFloat = 1) {
+                    var path = Path()
+                    path.move(to: from)
+                    path.addLine(to: to)
+                    context.stroke(path, with: .color(color), lineWidth: width)
+                }
+                for tick in 0...5 {
+                    let value = low + span * Double(tick) / 5
+                    let position = y(value)
+                    line(CGPoint(x: 0, y: position), CGPoint(x: right, y: position), color: terminalLine.opacity(0.7), width: 0.5)
+                    context.draw(Text(money(value)).font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary),
+                                 at: CGPoint(x: right + 4, y: position), anchor: .leading)
+                }
+                for tick in 0...6 {
+                    let position = right * CGFloat(tick) / 6
+                    line(CGPoint(x: position, y: 6), CGPoint(x: position, y: indicatorBottom), color: terminalLine.opacity(0.5), width: 0.5)
+                }
+                if showVolume {
+                    line(CGPoint(x: 0, y: volumeTop), CGPoint(x: right, y: volumeTop), color: terminalLine)
+                }
+                for (index, bar) in valid.enumerated() {
+                    let position = x(index)
+                    let color = bar[4] >= bar[1] ? Color.red : .green
+                    let width = max(1, step * 0.62)
+                    line(CGPoint(x: position, y: y(bar[2])), CGPoint(x: position, y: y(bar[3])), color: color)
+                    let top = min(y(bar[1]), y(bar[4]))
+                    let height = max(1, abs(y(bar[1]) - y(bar[4])))
+                    context.fill(Path(CGRect(x: position - width / 2, y: top, width: width, height: height)), with: .color(color))
+                    if showVolume {
+                        let volumeHeight = max(0, volumeBottom - volumeTop - 3) * bar[5] / peakVolume
+                        context.fill(Path(CGRect(x: position - width / 2, y: volumeBottom - volumeHeight,
+                                                 width: width, height: volumeHeight)), with: .color(color.opacity(0.75)))
+                    }
+                }
+                for (period, color) in [(5, Color.orange), (10, .blue), (20, .purple)] where showMA && valid.count >= period {
+                    var series = Path()
+                    var sum = valid.prefix(period).reduce(0) { $0 + $1[4] }
+                    for i in (period - 1)..<valid.count {
+                        if i >= period { sum += valid[i][4] - valid[i - period][4] }
+                        let point = CGPoint(x: x(i), y: y(sum / Double(period)))
+                        if i == period - 1 { series.move(to: point) } else { series.addLine(to: point) }
+                    }
+                    context.stroke(series, with: .color(color), lineWidth: 0.8)
+                }
+                if showVolume {
+                    context.draw(Text("成交量").font(.system(size: 9)).foregroundColor(.secondary),
+                                 at: CGPoint(x: right + 4, y: volumeTop + 9), anchor: .leading)
+                }
+                if showMACD && !valid.isEmpty {
+                    var fast = valid[0][4], slow = fast, signal = 0.0
+                    let values = valid.map { bar -> (diff: Double, signal: Double, histogram: Double) in
+                        fast += (bar[4] - fast) * 2 / 13
+                        slow += (bar[4] - slow) * 2 / 27
+                        let diff = fast - slow
+                        signal += (diff - signal) * 2 / 10
+                        return (diff, signal, 2 * (diff - signal))
+                    }
+                    let extent = max(0.01, values.reduce(0) { max($0, abs($1.diff), abs($1.signal), abs($1.histogram)) })
+                    let middle = (indicatorTop + indicatorBottom) / 2
+                    let scale = max(1, (indicatorBottom - indicatorTop) / 2 - 3) / extent
+                    line(CGPoint(x: 0, y: middle), CGPoint(x: right, y: middle), color: terminalLine)
+                    var diffLine = Path(), signalLine = Path()
+                    for (i, value) in values.enumerated() {
+                        let dx = x(i)
+                        let first = CGPoint(x: dx, y: middle - value.diff * scale)
+                        let second = CGPoint(x: dx, y: middle - value.signal * scale)
+                        if i == 0 { diffLine.move(to: first); signalLine.move(to: second) }
+                        else { diffLine.addLine(to: first); signalLine.addLine(to: second) }
+                        line(CGPoint(x: dx, y: middle), CGPoint(x: dx, y: middle - value.histogram * scale),
+                             color: value.histogram >= 0 ? .red : .green, width: max(1, step * 0.5))
+                    }
+                    context.stroke(diffLine, with: .color(.blue), lineWidth: 0.8)
+                    context.stroke(signalLine, with: .color(.orange), lineWidth: 0.8)
+                    context.draw(Text("MACD").font(.system(size: 9)).foregroundColor(.secondary),
+                                 at: CGPoint(x: right + 4, y: indicatorTop + 8), anchor: .leading)
+                }
+                if let first = valid.first, let last = valid.last {
+                    let formatter = DateFormatter()
+                    formatter.dateFormat = last[0] - first[0] >= 86_400_000 ? "MM-dd" : "HH:mm"
+                    for tick in 0...4 {
+                        let index = (valid.count - 1) * tick / 4
+                        let timestamp = Date(timeIntervalSince1970: valid[index][0] / 1000)
+                        let position = max(22, min(right - 22, x(index)))
+                        context.draw(Text(formatter.string(from: timestamp)).font(.system(size: 9, design: .monospaced)).foregroundColor(.secondary),
+                                     at: CGPoint(x: position, y: size.height - 10))
+                    }
+                }
+            }.accessibilityLabel("模拟行情 K 线")
+        }
     }
 }
 
-/* ═══════════════ 网页 ↔ 原生 桥 ═══════════════ */
+struct ResultView: View {
+    @ObservedObject var game: GameSession
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("本局结算").font(.title2.weight(.semibold))
+                let seconds = max(0, game.result.int("elapsedMs") / 1000)
+                let reason = ["admin_end": "管理员结束了对局", "forfeit": "弃赛结算"][game.result.text("reason")] ?? "对局已结束"
+                Text("\(reason) · 实际用时 \(seconds / 60) 分 \(seconds % 60) 秒").foregroundColor(.secondary)
+                if !game.teams.isEmpty {
+                    Panel("团战成绩") {
+                        Text("红队 \(pct(game.teams.object("red").number("returnPct")))    蓝队 \(pct(game.teams.object("blue").number("returnPct")))")
+                    }
+                }
+                Panel("资产曲线") { equity.frame(height: 166) }
+                Panel("最终排名") {
+                    PacketRows(items: game.result.rows("rank")) { index, row in
+                        HStack {
+                            Circle().fill(chartColors[index % chartColors.count]).frame(width: 7, height: 7)
+                            Text("\(index + 1). \(row.text("nick"))").fontWeight(row.text("id") == game.playerID ? .bold : .regular)
+                            if row.flag("forfeited") { Text("弃赛").foregroundColor(.secondary) }
+                            Spacer()
+                            Text(money(row.number("assets"))).monospacedDigit()
+                            Text(pct(row.number("returnPct"))).monospacedDigit().foregroundColor(movement(row.number("returnPct")))
+                            if !row.flag("isBot") { Text("ELO \(String(format: "%+d", row.int("eloDelta")))").foregroundColor(.secondary) }
+                        }.padding(.vertical, 3)
+                    }
+                }
+                HStack {
+                    Button("返回大厅") { game.send("room:leave") }
+                    Button("再来一局") {
+                        game.send("room:quick", [
+                            "mode": game.match.text("mode", "ffa"), "startCash": game.match.int("startCash"), "fillBots": true,
+                        ])
+                    }.buttonStyle(.borderedProminent)
+                }.disabled(!game.connected)
+            }.padding(24)
+        }
+    }
 
-final class Bridge: NSObject, WKScriptMessageHandler {
-    weak var app: AppDelegate?
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any] else { return }
-        app?.handleBridge(body)
+    private var equity: some View {
+        let series = game.result.rows("rank").map { row in row.points("equity").filter { $0.count >= 2 } }
+        let points = series.flatMap { $0 }
+        let end = max(points.map { $0[0] }.max() ?? 1, 1)
+        let low = points.map { $0[1] }.min() ?? 0
+        let span = max((points.map { $0[1] }.max() ?? 1) - low, 1)
+        return Canvas { context, size in
+            for (index, values) in series.enumerated() where !values.isEmpty {
+                var path = Path()
+                for (i, point) in values.enumerated() {
+                    let x = point[0] / end * size.width
+                    let y = (1 - (point[1] - low) / span) * (size.height - 12) + 6
+                    if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                    else { path.addLine(to: CGPoint(x: x, y: y)) }
+                }
+                context.stroke(path, with: .color(chartColors[index % chartColors.count]), lineWidth: 2)
+            }
+        }.accessibilityLabel("资产变化曲线")
     }
 }
 
-/* ═══════════════ 入口 ═══════════════ */
+struct AdminView: View {
+    @ObservedObject var game: GameSession
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var roomID = ""
+    @State private var confirmEnd = false
+    @State private var endTarget = ""
+    @State private var secondsPerMinute = 5
+    @State private var breakSeconds = 60
+    @State private var eventID = ""
+    @State private var eventTarget = ""
+    @State private var strength = 100
+    @State private var eventTicks = 0
 
-let app = NSApplication.shared
-app.setActivationPolicy(.regular)
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+    private var rooms: [Packet] { game.admin.rows("rooms") }
+    private var events: [Packet] { game.admin.rows("catalog") }
+    private var event: Packet { events.first { $0.text("id") == eventID } ?? [:] }
+    private var stockTargets: [Packet] { game.admin.rows("stocks") }
+    private var sectors: [String] { Set(stockTargets.map { $0.text("sector") }.filter { !$0.isEmpty }).sorted() }
+    private var useTicks: Bool { event.int("haltTicks") > 0 || event.int("floorTicks") > 0 }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack { Text("运维控制台").font(.title2); Spacer(); Button("完成") { dismiss() } }
+                HStack {
+                    SecureField("管理密钥", text: $key)
+                    Button("连接 / 刷新") { game.send("admin:auth", ["key": key]) }.disabled(key.isEmpty || !game.connected)
+                }
+                Panel("对局控制") {
+                    if rooms.isEmpty { Text("暂无进行中的对局。").foregroundColor(.secondary) }
+                    Picker("范围", selection: $roomID) {
+                        Text("全部进行中的对局").tag("")
+                        ForEach(rooms.map { $0.text("id") }, id: \.self) { id in
+                            let room = rooms.first { $0.text("id") == id } ?? [:]
+                            Text("\(room.text("id")) · \(room.int("players")) 人").tag(room.text("id"))
+                        }
+                    }
+                    HStack {
+                        Button("暂停") { control("pause") }
+                        Button("继续") { control("resume") }
+                        Button("下一交易日") { control("nextday") }
+                    }
+                    HStack {
+                        Stepper("每虚拟分钟 \(secondsPerMinute) 秒", value: $secondsPerMinute, in: 1...60)
+                        Button("应用速度") { control("speed", ["secondsPerMinute": secondsPerMinute]) }
+                    }
+                    HStack {
+                        Stepper("休市 \(breakSeconds) 秒", value: $breakSeconds, in: 10...600, step: 10)
+                        Button("开始休市") { control("break", ["seconds": breakSeconds]) }
+                        Button("结束休市") { control("endbreak") }
+                    }
+                    Button("结束并结算", role: .destructive) { endTarget = roomID; confirmEnd = true }
+                }.disabled(rooms.isEmpty || key.isEmpty || !game.connected)
+                Panel("市场事件") {
+                    Picker("事件", selection: $eventID) {
+                        Text("选择事件").tag("")
+                        ForEach(events.map { $0.text("id") }, id: \.self) { id in
+                            Text(events.first { $0.text("id") == id }?.text("name") ?? id).tag(id)
+                        }
+                    }
+                    if event.text("scope") == "stock" {
+                        Picker("个股", selection: $eventTarget) {
+                            Text("选择虚构股票").tag("")
+                            ForEach(stockTargets.map { $0.text("id") }, id: \.self) { id in
+                                let name = stockTargets.first { $0.text("id") == id }?.text("name") ?? ""
+                                Text("\(id) \(name)").tag(id)
+                            }
+                        }
+                    }
+                    if event.text("scope") == "sector" {
+                        Picker("板块", selection: $eventTarget) {
+                            Text("选择板块").tag("")
+                            ForEach(sectors, id: \.self) { Text($0) }
+                        }
+                    }
+                    if !eventID.isEmpty {
+                        Stepper("事件强度 \(strength)%", value: $strength, in: 10...150, step: 10)
+                        if useTicks {
+                            Stepper(eventTicks == 0 ? "时长由事件决定" : "时长 \(eventTicks) tick",
+                                    value: $eventTicks, in: 0...600, step: 10)
+                        }
+                    }
+                    Button("投放事件") {
+                        var packet: Packet = ["key": key, "eventId": eventID, "strength": Double(strength) / 100, "ticks": useTicks ? eventTicks : 0]
+                        if !roomID.isEmpty { packet["roomId"] = roomID }
+                        if event.text("scope") == "stock" { packet["stockId"] = eventTarget }
+                        if event.text("scope") == "sector" { packet["sector"] = eventTarget }
+                        game.send("admin:event", packet)
+                    }.disabled(eventID.isEmpty || (event.text("scope") != "market" && eventTarget.isEmpty))
+                }.disabled(rooms.isEmpty || key.isEmpty || !game.connected)
+                Text(game.failure ?? game.status).font(.caption).foregroundColor(.secondary)
+            }.padding(20)
+        }
+        .frame(width: 520, height: 520)
+        .onAppear {
+            game.admin = [:]
+            key = game.localAdminKey()
+            if !key.isEmpty { game.send("admin:auth", ["key": key]) }
+        }
+        .onChange(of: eventID) { _ in eventTarget = ""; eventTicks = 0 }
+        .onChange(of: rooms.map { $0.text("id") }) { ids in
+            if !ids.contains(roomID) { roomID = "" }
+        }
+        .alert(endTarget.isEmpty ? "结束并结算全部对局？" : "结束并结算 \(endTarget)？", isPresented: $confirmEnd) {
+            Button("结束并结算", role: .destructive) { control("end", target: endTarget) }
+            Button("取消", role: .cancel) {}
+        } message: { Text("选中的对局将立即结算并保存战绩。") }
+    }
+
+    private func control(_ action: String, _ extra: Packet = [:], target: String? = nil) {
+        var packet = extra
+        packet["key"] = key
+        packet["action"] = action
+        let targetRoom = target ?? roomID
+        if !targetRoom.isEmpty { packet["roomId"] = targetRoom }
+        game.send("admin:control", packet)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let game = GameSession()
+    private var window: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 750),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = "同花损"
+        window.titleVisibility = .hidden
+        window.contentMinSize = NSSize(width: 960, height: 650)
+        window.contentViewController = NSHostingController(rootView: GameView(game: game))
+        if !window.setFrameUsingName("TongHuaSunNativeWindow") { window.center() }
+        window.setFrameAutosaveName("TongHuaSunNativeWindow")
+        self.window = window
+        installMenu()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ notification: Notification) { game.shutdown() }
+
+    private func installMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "关于同花损", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let logs = appMenu.addItem(withTitle: "打开本地服务端日志", action: #selector(openLogs), keyEquivalent: "")
+        logs.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "退出同花损", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        main.addItem(appItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "编辑")
+        edit.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+
+        let windowsItem = NSMenuItem()
+        let windows = NSMenu(title: "窗口")
+        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
+        windowsItem.submenu = windows
+        main.addItem(windowsItem)
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = main
+    }
+
+    @objc private func openLogs() { game.openLogs() }
+}
+
+@main
+struct DesktopApp {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}

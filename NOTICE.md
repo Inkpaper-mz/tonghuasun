@@ -10,7 +10,7 @@
 | HTTP 静态服务（MIME、Range、缓存头、目录穿越防护） | `server/src/static.js`，手写 |
 | 行情引擎 / 撮合引擎 / 组合与资金 / 房间 / 大厅 / ELO | `server/src/*.js`，手写 |
 | 客户端 UI（同花顺风格桌面界面、K 线/分时图 Canvas 渲染） | `client/js/**`，手写，无构建步骤 |
-| macOS 桌面壳（WKWebView + 原生窗口/菜单） | `tools/macos-app/main.swift`，仅用系统框架 AppKit / WebKit |
+| macOS 原生客户端 | `tools/macos-app/main.swift`，仅用系统框架 AppKit / SwiftUI |
 | 图标与插画 | 全部使用系统 Emoji，无外部图片素材 |
 
 - **字体**：只使用系统字体栈（`Microsoft YaHei` / `PingFang SC` 等），不打包任何字体文件。
@@ -21,8 +21,8 @@
 
 | 发行物 | 内含 | 许可 |
 |---|---|---|
-| `tonghuakui-server-*.tar.gz` / `.zip` | 纯源码，**不含** Node 运行时（需自行安装） | MIT（本项目） |
-| `TongHuaKui-macos-*.zip` | 本项目源码 + **Node.js 运行时**（`Contents/Resources/node`） | 本项目 MIT；**Node.js 为 MIT，© Node.js contributors** |
+| `tonghuasun-server-*.tar.gz` / `.zip` | 纯源码，**不含** Node 运行时（需自行安装） | MIT（本项目） |
+| `TongHuaSun-macos-*.zip` | 本项目源码 + **Node.js 运行时**（`Contents/Resources/node`） | 本项目 MIT；**Node.js 为 MIT，© Node.js contributors** |
 
 > macOS 版打包了 Node.js 官方二进制以便双击即玩，未做任何修改。
 > 其完整许可证随包保留在 `Contents/Resources/NODE-LICENSE.txt`，也可在 <https://github.com/nodejs/node/blob/main/LICENSE> 查看。

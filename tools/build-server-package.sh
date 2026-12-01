@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ═══════════════════════════════════════════════════════════════
 # 同花损 · 服务端打包脚本
-#   产出：dist/tonghuakui-server-<版本>.tar.gz（Linux/macOS）
-#         dist/tonghuakui-server-<版本>.zip    （Windows Server）
+#   产出：dist/tonghuasun-server-<版本>.tar.gz（Linux/macOS）
+#         dist/tonghuasun-server-<版本>.zip    （Windows Server）
 #   用法： bash tools/build-server-package.sh
 #   特点：零依赖（不需要 npm install），解压即可 node server/server.js
 # ═══════════════════════════════════════════════════════════════
@@ -10,8 +10,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-VERSION="$(node -e "process.stdout.write(require('./server/src/config').VERSION)" 2>/dev/null || echo 1.0.0)"
-NAME="tonghuakui-server-${VERSION}"
+VERSION="$(node -e "process.stdout.write(require('./server/src/config').VERSION)")"
+NAME="tonghuasun-server-${VERSION}"
 STAGE="$ROOT/dist/.stage/$NAME"
 
 echo "== 打包同花损服务端 v$VERSION =="

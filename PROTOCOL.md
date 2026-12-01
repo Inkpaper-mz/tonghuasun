@@ -61,7 +61,7 @@
 
 ```jsonc
 // 连接建立后服务端立即推送
-{"t":"welcome","server":"同花损","version":"1.0.0","serverTime":1730000000000,"tickMs":1000,"online":3}
+{"t":"welcome","server":"同花损","version":"1.1.0","serverTime":1730000000000,"tickMs":1000,"online":3}
 
 // login 成功
 {"t":"login_ok","token":"...","serverTime":..., 

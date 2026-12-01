@@ -6,7 +6,7 @@
 const path = require('path');
 
 const SERVER_NAME = '同花损';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 /* ───────── 网络 ───────── */
 const PORT = Number(process.env.THK_PORT || process.env.PORT || 8899);

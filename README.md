@@ -109,13 +109,12 @@ bash tools/build-macos-app.sh          # 产物：dist/同花损.app（约 120MB
 open "dist/同花损.app"                  # 或者直接在访达里双击
 ```
 
-* 用系统 **WKWebView** 开窗（不依赖 Chrome / Electron / 任何 npm 包）
+* 用 **SwiftUI / AppKit** 原生显示登录、大厅、行情、模拟交易、运维和结算（macOS 12 或更新版本）
 * 内嵌 Node 运行时 → **目标机器不需要装 Node**
-* 双击后它自己拉起服务端（8899），退出应用时自动回收子进程
-* 若 8899 上已经有实例在跑，则直接接入，不会冲突
+* 登录时留空服务器地址即可启动本地服务端（自动分配端口），退出应用时回收子进程
+* 要连接已运行的服务端，在登录页填入其地址，例如 `127.0.0.1:8899`
 * 数据落在 `~/Library/Application Support/TongHuaKui/`，日志在 `~/Library/Logs/TongHuaKui/server.log`
 * 首次打开若被 Gatekeeper 拦：右键 → 打开，或 `xattr -dr com.apple.quarantine "dist/同花损.app"`
-* 已有 8899 服务时想只开客户端：菜单「显示 → 重新启动服务端」可切换
 
 > 想改窗口默认大小/去掉内嵌 Node：`BUNDLE_NODE=0 bash tools/build-macos-app.sh`
 
@@ -152,7 +151,7 @@ cd client && python3 -m http.server 8899
 ## 二、目录结构
 
 ```
-tonghuakui/
+tonghuasun/
 ├── PROTOCOL.md          通信协议（客户端/服务端唯一接口契约）
 ├── DESIGN.md            架构、模块接口、UI 规范
 ├── client/              纯静态 Web 客户端（ES Module + Canvas，无构建）
