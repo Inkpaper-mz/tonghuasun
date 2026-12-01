@@ -1154,18 +1154,22 @@ struct ChartWindow {
 private struct ChartCursorTracking: NSViewRepresentable {
     var update: (CGPoint?) -> Void
     var zoom: (Double, CGPoint, NSEvent.Phase) -> Void
+    var pan: (CGFloat, NSEvent.Phase) -> Void
 
     func makeNSView(context: Context) -> TrackingView { TrackingView() }
 
     func updateNSView(_ view: TrackingView, context: Context) {
         view.update = update
         view.zoom = zoom
+        view.pan = pan
     }
 
     final class TrackingView: NSView {
         var update: ((CGPoint?) -> Void)?
         var zoom: ((Double, CGPoint, NSEvent.Phase) -> Void)?
+        var pan: ((CGFloat, NSEvent.Phase) -> Void)?
         private var tracking: NSTrackingArea?
+        private var dragStart: CGFloat?
         override var isFlipped: Bool { true }
 
         override func updateTrackingAreas() {
@@ -1185,8 +1189,32 @@ private struct ChartCursorTracking: NSViewRepresentable {
 
         override func mouseEntered(with event: NSEvent) { track(event) }
         override func mouseMoved(with event: NSEvent) { track(event) }
-        override func mouseDown(with event: NSEvent) { track(event) }
+        override func mouseDown(with event: NSEvent) {
+            dragStart = event.locationInWindow.x
+            pan?(0, .began)
+            track(event)
+        }
+        override func mouseDragged(with event: NSEvent) {
+            if let start = dragStart {
+                let location = event.locationInWindow.x
+                pan?(location - start, .changed)
+                dragStart = location
+            }
+            track(event)
+        }
+        override func mouseUp(with event: NSEvent) {
+            dragStart = nil
+            pan?(0, .ended)
+        }
         override func mouseExited(with event: NSEvent) { update?(nil) }
+        override func scrollWheel(with event: NSEvent) {
+            if event.hasPreciseScrollingDeltas,
+               abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) {
+                pan?(event.scrollingDeltaX, event.momentumPhase.isEmpty ? event.phase : event.momentumPhase)
+            } else {
+                super.scrollWheel(with: event)
+            }
+        }
         override func magnify(with event: NSEvent) {
             zoom?(Double(event.magnification), convert(event.locationInWindow, from: nil), event.phase)
         }
@@ -1203,6 +1231,7 @@ private struct ChartCrosshair: View {
     @State private var gestureStart: ChartWindow?
     @State private var gestureScale = 1.0
     @State private var gestureAnchor = 1.0
+    @State private var pendingPan: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
@@ -1264,6 +1293,18 @@ private struct ChartCrosshair: View {
                 window = start.magnified(by: gestureScale, anchor: gestureAnchor, total: available,
                                          limits: intraday ? 5...120 : 20...200)
                 if phase == .ended { gestureStart = nil }
+            } pan: { delta, phase in
+                if phase == .began || phase == .cancelled { pendingPan = 0 }
+                let maxOffset = max(0, available - window.count)
+                guard maxOffset > 0, phase != .cancelled else { return }
+                let offset = window.resolvedOffset(in: available)
+                let spacing = (right - left) / CGFloat(max(1, bars.count - (intraday ? 1 : 0)))
+                pendingPan = min(CGFloat(maxOffset - offset), max(-CGFloat(offset), pendingPan + delta / spacing))
+                let steps = Int(pendingPan)
+                if steps != 0 {
+                    window.offset = offset + steps
+                    pendingPan -= CGFloat(steps)
+                }
             }.accessibilityHidden(true)
         }
     }
