@@ -316,8 +316,8 @@ struct TradeView: View {
     private enum InputFocus: Hashable { case search, price, quantity }
     @AppStorage("favoriteStocks") private var favorites = ""
     @State private var timeframe = "1d"
-    @State private var barCount = 90
-    @State private var historyOffset = 0
+    @State private var candleWindow = ChartWindow(count: 90)
+    @State private var intradayWindow = ChartWindow(count: 120)
     @State private var side = "buy"
     @State private var orderType = "limit"
     @State private var price = ""
@@ -326,6 +326,7 @@ struct TradeView: View {
     @State private var draft = ""
     @State private var showAdvice = false
     @State private var newsPopup: Packet = [:]
+    @StateObject private var portfolioWindow = PortfolioWindow()
 
     private var stock: Packet { game.stocks.first { $0.text("id") == stockID } ?? [:] }
     private var quote: Packet { game.quotes[stockID] ?? [:] }
@@ -363,7 +364,7 @@ struct TradeView: View {
                     }.frame(minWidth: 210, idealWidth: 224, maxWidth: 246)
                 }
                 .frame(minHeight: 376, idealHeight: 490)
-                account.frame(minHeight: 118, idealHeight: 155, maxHeight: 225)
+                account.frame(minHeight: 142, idealHeight: 186)
             }
             Divider()
             HStack(spacing: 13) {
@@ -379,7 +380,11 @@ struct TradeView: View {
         .controlSize(.small).font(.system(size: 12))
         .onAppear { select(game.stocks.first?.text("id") ?? "") }
         .onChange(of: game.match.text("id")) { _ in select(game.stocks.first?.text("id") ?? "") }
-        .onChange(of: timeframe) { _ in historyOffset = 0; requestChart() }
+        .onChange(of: timeframe) { _ in
+            candleWindow.offset = 0
+            intradayWindow.offset = 0
+            requestChart()
+        }
         .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in requestChart() }
         .task(id: latestHeadline.text("id")) {
             let incoming = latestHeadline
@@ -397,7 +402,7 @@ struct TradeView: View {
             Button("确认", role: .destructive) { runPending() }
             Button("取消", role: .cancel) { pendingCommands = [] }
         } message: { Text(actionDetail) }
-        .onDisappear { batchTask?.cancel() }
+        .onDisappear { batchTask?.cancel(); portfolioWindow.close() }
     }
 
     private var newsBanner: some View {
@@ -555,7 +560,8 @@ struct TradeView: View {
     private func select(_ id: String) {
         guard !id.isEmpty else { return }
         stockID = id
-        historyOffset = 0
+        candleWindow.offset = 0
+        intradayWindow.offset = 0
         let last = (game.quotes[id] ?? [:]).number("p")
         price = last > 0 ? money(last) : ""
         requestChart()
@@ -598,23 +604,24 @@ struct TradeView: View {
                 .padding(.horizontal, 7).frame(height: 22)
             let chartBars = game.charts[stockID + "/" + (timeframe == "分时" ? "1m" : timeframe)] ?? []
             if timeframe == "分时" {
-                IntradayChart(bars: chartBars).id(stockID)
+                IntradayChart(bars: chartBars, window: $intradayWindow).id(stockID)
                     .frame(minHeight: 245, maxHeight: .infinity).padding(.horizontal, 4)
             } else {
-                let offset = min(max(0, chartBars.count - barCount), historyOffset)
-                CandleChart(bars: Array(chartBars.dropLast(offset).suffix(barCount)), showMA: showMA,
+                let offset = candleWindow.resolvedOffset(in: chartBars.count)
+                CandleChart(bars: chartBars, window: $candleWindow, showMA: showMA,
                             showVolume: showVolume, showMACD: showMACD, daily: timeframe == "1d")
                     .id(stockID + "/" + timeframe)
                     .frame(minHeight: 214, maxHeight: .infinity).padding(.horizontal, 4)
                 HStack(spacing: 5) {
-                    Button("← 较早") { historyOffset = min(max(0, chartBars.count - barCount), offset + max(barCount / 3, 1)) }
-                        .disabled(chartBars.count <= barCount + offset)
-                    Button("较新 →") { historyOffset = max(0, offset - barCount / 3) }.disabled(offset == 0)
-                    Button("最新") { historyOffset = 0 }.disabled(offset == 0)
+                    Button("← 较早") {
+                        candleWindow.offset = min(max(0, chartBars.count - candleWindow.count), offset + max(candleWindow.count / 3, 1))
+                    }.disabled(chartBars.count <= candleWindow.count + offset)
+                    Button("较新 →") { candleWindow.offset = max(0, offset - candleWindow.count / 3) }.disabled(offset == 0)
+                    Button("最新") { candleWindow.offset = 0 }.disabled(offset == 0)
                     Spacer()
-                    Button("缩小") { barCount = min(200, barCount + 20) }.disabled(barCount >= 200)
-                    Text("\(barCount) 根").font(.caption)
-                    Button("放大") { barCount = max(20, barCount - 20) }.disabled(barCount <= 20)
+                    Button("缩小") { candleWindow.count = min(200, candleWindow.count + 20) }.disabled(candleWindow.count >= 200)
+                    Text("\(candleWindow.count) 根").font(.caption)
+                    Button("放大") { candleWindow.count = max(20, candleWindow.count - 20) }.disabled(candleWindow.count <= 20)
                 }.padding(.horizontal, 7).frame(height: 23).background(terminalHeader)
             }
         }.background(terminalPaper)
@@ -849,24 +856,39 @@ struct TradeView: View {
 
     private var account: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 20) {
-                stat("总资产", game.account.number("totalAssets"))
-                stat("可用资金", game.account.number("available"))
-                stat("浮动盈亏", game.account.number("pnl"))
+            HStack(spacing: 8) {
+                Text("模拟账户").fontWeight(.semibold)
                 Spacer()
                 Picker("详情", selection: $tab) {
-                    ForEach(["持仓", "委托", "成交", "资金", "排行", "资讯", "聊天"], id: \.self) { Text($0) }
+                    ForEach(["持仓", "委托", "成交", "收益", "排行", "资讯", "聊天"], id: \.self) { Text($0) }
                 }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 355)
+                Button {
+                    portfolioWindow.show(game: game, tab: tab == "收益" ? .returns : .positions)
+                } label: {
+                    Image(systemName: "arrow.up.right.square")
+                        .padding(4).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("在独立窗口打开持仓与收益")
+                .help("点击或拖出持仓与收益窗口")
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { _ in
+                    portfolioWindow.show(game: game, tab: tab == "收益" ? .returns : .positions,
+                                         near: NSEvent.mouseLocation)
+                })
             }.padding(.horizontal, 8).frame(height: 30).background(terminalHeader)
             Divider()
-            ScrollView { VStack(alignment: .leading, spacing: 0) {
+            if tab == "持仓" || tab == "收益" {
+                PortfolioView(snapshot: game.account, tab: tab == "收益" ? .returns : .positions, select: select)
+            } else {
+                accountActivity
+            }
+        }.background(terminalPaper)
+    }
+
+    private var accountActivity: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
                 switch tab {
-                case "持仓":
-                    dataRows(game.account.rows("positions")) { row in
-                        Text("\(row.text("name", row.text("i"))) · \(row.int("qty")) 股 · 可卖 \(row.int("avail")) 股")
-                        Spacer()
-                        Text(money(row.number("pnl"))).foregroundColor(movement(row.number("pnl")))
-                    }
                 case "委托":
                     dataRows(game.account.rows("orders")) { row in
                         Text("\(row.text("i")) · \(row.text("side") == "buy" ? "买入" : "卖出") \(row.int("qty")) 股")
@@ -883,13 +905,6 @@ struct TradeView: View {
                         Spacer()
                         Text("费用 \(money(row.number("fee")))")
                     }
-                case "资金":
-                    HStack(spacing: 18) {
-                        stat("现金", game.account.number("cash"))
-                        stat("冻结", game.account.number("frozen"))
-                        stat("持仓市值", game.account.number("marketValue"))
-                        stat("总资产", game.account.number("totalAssets"))
-                    }.padding(.vertical, 8)
                 case "排行":
                     dataRows(game.ranking) { row in
                         Text(row.text("nick"))
@@ -904,14 +919,7 @@ struct TradeView: View {
                 default:
                     ChatView(game: game, draft: $draft)
                 }
-            }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading) }
-        }.background(terminalPaper)
-    }
-
-    private func stat(_ label: String, _ value: Double) -> some View {
-        HStack(spacing: 4) {
-            Text(label).font(.caption).foregroundColor(.secondary)
-            Text(money(value)).font(.system(size: 11, weight: .semibold, design: .monospaced))
+            }.padding(.horizontal, 8).frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -954,15 +962,209 @@ struct TradeView: View {
     }
 }
 
+private enum PortfolioTab: String, CaseIterable { case positions = "持仓", returns = "收益与资金" }
+
+private struct PortfolioView: View {
+    let snapshot: Packet
+    let tab: PortfolioTab
+    var select: ((String) -> Void)?
+
+    private func amount(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(2)))
+    }
+
+    private func signed(_ value: Double) -> String {
+        (value > 0 ? "+" : "") + amount(value)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            let pnl = snapshot.number("pnl")
+            HStack(spacing: 0) {
+                metric("总资产（元）", amount(snapshot.number("totalAssets")))
+                metric("本局盈亏（元）", signed(pnl), color: movement(pnl))
+                metric("本局收益率", pct(snapshot.number("pnlPct")), color: movement(pnl))
+                metric("持仓市值（元）", amount(snapshot.number("marketValue")))
+                metric("可用资金（元）", amount(snapshot.number("available")))
+            }
+            .padding(.vertical, 6)
+            .background(terminalStripe)
+            Divider()
+            if tab == .positions {
+                positions
+            } else {
+                ScrollView {
+                    HStack(spacing: 0) {
+                        metric("对局初始资金（元）", amount(snapshot.number("totalAssets") - pnl))
+                        metric("冻结资金（元）", amount(snapshot.number("frozen")))
+                        metric("持仓浮动盈亏（元）", signed(unrealized), color: movement(unrealized))
+                    }.padding(.vertical, 8)
+                }
+            }
+        }
+        .background(terminalPaper)
+        .font(.system(size: 12))
+    }
+
+    private var unrealized: Double {
+        snapshot.rows("positions").reduce(0) { $0 + $1.number("pnl") }
+    }
+
+    private func metric(_ title: String, _ value: String, color: Color = .primary) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 10)).foregroundColor(.secondary)
+            Text(snapshot.isEmpty ? "—" : value)
+                .font(.system(size: 14, weight: .semibold, design: .monospaced))
+                .foregroundColor(color)
+        }
+        .lineLimit(1).minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10)
+    }
+
+    private var positions: some View {
+        VStack(spacing: 0) {
+            columns(["证券", "持仓", "可卖", "成本价", "现价", "市值", "浮动盈亏", "盈亏比例"])
+                .font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+                .background(terminalHeader)
+            Divider()
+            ScrollView {
+                let rows = snapshot.rows("positions")
+                if rows.isEmpty {
+                    Text(snapshot.isEmpty ? "等待账户数据" : "当前没有模拟持仓")
+                        .foregroundColor(.secondary).frame(maxWidth: .infinity).padding(.vertical, 9)
+                }
+                LazyVStack(spacing: 0) {
+                    PacketRows(items: rows) { index, row in
+                        if let select {
+                            Button { select(row.text("i")) } label: { position(row) }
+                                .buttonStyle(.plain)
+                        } else {
+                            position(row)
+                        }
+                        Divider()
+                    }
+                }
+            }
+        }
+    }
+
+    private func position(_ row: Packet) -> some View {
+        let pnl = row.number("pnl")
+        let name = row.text("name", row.text("i"))
+        return columns([
+            "\(name)  \(row.text("i"))", row.int("qty").formatted(), row.int("avail").formatted(),
+            amount(row.number("avgCost")), amount(row.number("price")), amount(row.number("mv")),
+            signed(pnl), pct(row.number("pnlPct"))
+        ], pnlColor: movement(pnl))
+    }
+
+    private func columns(_ texts: [String], pnlColor: Color = .primary) -> some View {
+        HStack(spacing: 8) {
+            Text(texts[0]).lineLimit(1).help(texts[0]).monospacedDigit()
+                .frame(width: 144, alignment: .leading)
+            ForEach(texts.indices.dropFirst(), id: \.self) { index in
+                Text(texts[index]).lineLimit(1).help(texts[index])
+                    .monospacedDigit()
+                    .foregroundColor(index >= 6 ? pnlColor : nil)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .trailing)
+            }
+        }.padding(.horizontal, 10).frame(minHeight: 23).contentShape(Rectangle())
+    }
+}
+
+@MainActor
+private final class PortfolioWindow: ObservableObject {
+    private var panel: NSPanel?
+
+    func show(game: GameSession, tab: PortfolioTab, near point: NSPoint? = nil) {
+        let panel = panel ?? makePanel()
+        if !panel.isVisible { panel.center() }
+        panel.contentViewController = NSHostingController(rootView: PortfolioPanel(game: game, tab: tab))
+        if let point, let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+            let bounds = screen.visibleFrame
+            let x = max(bounds.minX, min(point.x - 24, bounds.maxX - panel.frame.width))
+            let y = max(bounds.minY + panel.frame.height, min(point.y + 16, bounds.maxY))
+            panel.setFrameTopLeftPoint(NSPoint(x: x, y: y))
+        }
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func close() {
+        panel?.close()
+        panel = nil
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 840, height: 330),
+                            styleMask: [.titled, .closable, .resizable, .utilityWindow],
+                            backing: .buffered, defer: false)
+        panel.title = "同花损 · 持仓与收益"
+        panel.contentMinSize = NSSize(width: 700, height: 220)
+        panel.isReleasedWhenClosed = false
+        panel.collectionBehavior = .fullScreenAuxiliary
+        self.panel = panel
+        return panel
+    }
+}
+
+private struct PortfolioPanel: View {
+    @ObservedObject var game: GameSession
+    @State var tab: PortfolioTab
+    @AppStorage("terminalDark") private var terminalDark = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("模拟账户").fontWeight(.semibold)
+                Spacer()
+                Picker("持仓与收益", selection: $tab) {
+                    ForEach(PortfolioTab.allCases, id: \.self) { Text($0.rawValue) }
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 230)
+            }.padding(8).background(terminalHeader)
+            PortfolioView(snapshot: game.account, tab: tab).frame(maxHeight: .infinity, alignment: .top)
+        }
+        .preferredColorScheme(terminalDark ? .dark : .light)
+    }
+}
+
+struct ChartWindow {
+    var count: Int
+    var offset = 0
+
+    func resolvedOffset(in total: Int) -> Int {
+        min(offset, max(0, total - count))
+    }
+
+    func visibleBars(in bars: [[Double]]) -> [[Double]] {
+        Array(bars.dropLast(resolvedOffset(in: bars.count)).suffix(count))
+    }
+
+    func magnified(by scale: Double, anchor: Double, total: Int, limits: ClosedRange<Int>) -> ChartWindow {
+        guard scale.isFinite, scale > 0, total > 1 else { return self }
+        let upper = min(limits.upperBound, total)
+        let lower = min(limits.lowerBound, upper)
+        let visible = min(count, total)
+        let newCount = Int(min(Double(upper), max(Double(lower), (Double(visible) / scale).rounded())))
+        guard visible != newCount else { return self }
+        let newOffset = resolvedOffset(in: total) + Int((Double(visible - newCount) * (1 - anchor)).rounded())
+        return ChartWindow(count: newCount, offset: min(total - newCount, max(0, newOffset)))
+    }
+}
+
 private struct ChartCursorTracking: NSViewRepresentable {
     var update: (CGPoint?) -> Void
+    var zoom: (Double, CGPoint, NSEvent.Phase) -> Void
 
     func makeNSView(context: Context) -> TrackingView { TrackingView() }
 
-    func updateNSView(_ view: TrackingView, context: Context) { view.update = update }
+    func updateNSView(_ view: TrackingView, context: Context) {
+        view.update = update
+        view.zoom = zoom
+    }
 
     final class TrackingView: NSView {
         var update: ((CGPoint?) -> Void)?
+        var zoom: ((Double, CGPoint, NSEvent.Phase) -> Void)?
         private var tracking: NSTrackingArea?
         override var isFlipped: Bool { true }
 
@@ -985,14 +1187,22 @@ private struct ChartCursorTracking: NSViewRepresentable {
         override func mouseMoved(with event: NSEvent) { track(event) }
         override func mouseDown(with event: NSEvent) { track(event) }
         override func mouseExited(with event: NSEvent) { update?(nil) }
+        override func magnify(with event: NSEvent) {
+            zoom?(Double(event.magnification), convert(event.locationInWindow, from: nil), event.phase)
+        }
     }
 }
 
 private struct ChartCrosshair: View {
     let bars: [[Double]]
+    let available: Int
     let intraday: Bool
     let daily: Bool
+    @Binding var window: ChartWindow
     @State private var cursor: CGPoint?
+    @State private var gestureStart: ChartWindow?
+    @State private var gestureScale = 1.0
+    @State private var gestureAnchor = 1.0
 
     var body: some View {
         GeometryReader { geometry in
@@ -1037,18 +1247,37 @@ private struct ChartCrosshair: View {
                        alignment: point.x > (left + right) / 2 ? .topLeading : .topTrailing)
                 .allowsHitTesting(false)
             }
-            ChartCursorTracking { cursor = $0 }.accessibilityHidden(true)
+            ChartCursorTracking { cursor = $0 } zoom: { delta, point, phase in
+                if phase == .cancelled {
+                    if let start = gestureStart { window = start }
+                    gestureStart = nil
+                    return
+                }
+                guard available > 1 else { return }
+                if gestureStart == nil || phase == .began {
+                    gestureStart = window
+                    gestureScale = 1
+                    gestureAnchor = min(1, max(0, (point.x - left) / (right - left)))
+                }
+                guard let start = gestureStart else { return }
+                gestureScale *= max(0.1, 1 + delta)
+                window = start.magnified(by: gestureScale, anchor: gestureAnchor, total: available,
+                                         limits: intraday ? 5...120 : 20...200)
+                if phase == .ended { gestureStart = nil }
+            }.accessibilityHidden(true)
         }
     }
 }
 
 struct IntradayChart: View {
     let bars: [[Double]]
+    @Binding var window: ChartWindow
 
     var body: some View {
         let valid = bars.filter { $0.count >= 6 }
         let start = valid.indices.dropFirst().last { valid[$0][0] - valid[$0 - 1][0] > 3_600_000 } ?? 0
-        let session = Array(valid.dropFirst(start).suffix(120))
+        let currentSession = Array(valid.dropFirst(start).suffix(120))
+        let session = window.visibleBars(in: currentSession)
         return Canvas { context, size in
             guard !session.isEmpty else {
                 context.draw(Text("等待分时数据").foregroundColor(.secondary), at: CGPoint(x: size.width / 2, y: size.height / 2))
@@ -1081,13 +1310,16 @@ struct IntradayChart: View {
             }
         }
         .accessibilityLabel("模拟行情分时图")
-        .overlay { ChartCrosshair(bars: session, intraday: true, daily: false) }
+        .overlay {
+            ChartCrosshair(bars: session, available: currentSession.count, intraday: true, daily: false, window: $window)
+        }
     }
 }
 
 
 struct CandleChart: View {
     let bars: [[Double]]
+    @Binding var window: ChartWindow
     let showMA: Bool
     let showVolume: Bool
     let showMACD: Bool
@@ -1096,7 +1328,8 @@ struct CandleChart: View {
         if bars.isEmpty {
             Text("等待行情数据").frame(maxWidth: .infinity, maxHeight: .infinity).foregroundColor(.secondary)
         } else {
-            let valid = bars.filter { $0.count >= 6 }
+            let allBars = bars.filter { $0.count >= 6 }
+            let valid = window.visibleBars(in: allBars)
             Canvas { context, size in
                 let low = valid.map { $0[3] }.min() ?? 0
                 let high = valid.map { $0[2] }.max() ?? 1
@@ -1202,7 +1435,9 @@ struct CandleChart: View {
                 }
             }
             .accessibilityLabel("模拟行情 K 线")
-            .overlay { ChartCrosshair(bars: valid, intraday: false, daily: daily) }
+            .overlay {
+                ChartCrosshair(bars: valid, available: allBars.count, intraday: false, daily: daily, window: $window)
+            }
         }
     }
 }
