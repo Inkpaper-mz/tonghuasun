@@ -9,7 +9,7 @@ const AVATARS = ['🐂', '🐻', '🐷', '🐔', '🦆', '🐸', '🐵', '🐯',
 const AVATAR_TIP = ['多头牛', '空头熊', '猪队友', '追高鸡', '接盘鸭', '井底蛙', '猴子派来的', '猛虎下山', '老狐狸', '国宝熊猫', '独角兽', '外星人'];
 const NICK_KEY = 'thk.nick';
 const AVA_KEY = 'thk.avatar';
-const VERSION = 'v1.2.1';
+const VERSION = 'v1.2.2';
 
 function lsGet(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } }

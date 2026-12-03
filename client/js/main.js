@@ -914,7 +914,7 @@ async function handleCmd(cmd) {
       await infoBox('关于同花损', `<div style="text-align:center;padding:6px 0">
         <div style="font-size:20px;font-weight:700;color:#e01f26">同花损</div>
         <div class="dim" style="margin:4px 0 10px">同样的行情，不同的亏损。</div>
-        <div>商业模拟对战平台 <b>v1.2.1</b></div>
+        <div>商业模拟对战平台 <b>v1.2.2</b></div>
         <div class="dim" style="margin-top:6px">客户端：原生 ES Module + Canvas（无任何第三方库）</div>
         <div class="dim">服务端：Node.js（零 npm 依赖，支持 Windows Server / macOS / Linux）</div>
         <div class="dim" style="margin-top:8px">本游戏所有股票代码、名称、行情均为虚构，与真实市场无关，不构成任何投资建议。</div>

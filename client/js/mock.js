@@ -17,7 +17,7 @@ import { touch } from './store.js';
 /* ═══════════════ 0. 常量（与 PROTOCOL.md / config 对齐） ═══════════════ */
 
 const SERVER = '同花损';
-const VERSION = '1.2.1';
+const VERSION = '1.2.2';
 const BASE_TICK_MS = 1000;
 /* ── 时间节奏（与 server/src/config.js 对齐）──
    1 个虚拟分钟 = VIRTUAL_MINUTE_TICKS 个 tick = 5 秒真实时间；
