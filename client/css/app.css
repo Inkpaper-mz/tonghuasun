@@ -28,9 +28,8 @@
 .brand-mark {
   display: inline-flex; align-items: center; justify-content: center;
   width: 20px; height: 20px; border-radius: 3px;
-  background: linear-gradient(180deg,#f2494f,#c8161d);
+  background: #e01f26;
   color: #fff; font-weight: 700; font-size: 13px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 1px 2px rgba(0,0,0,.4);
 }
 .brand-text { font-weight: 700; font-size: 14px; letter-spacing: .5px; }
 .brand-sub { font-size: 10px; opacity: .72; margin-left: 2px; }
