@@ -90,32 +90,23 @@ struct Panel<Content: View>: View {
 }
 
 private struct TitleLogo: View {
-    var body: some View {
-        Canvas { context, _ in
-            let background = Path(roundedRect: CGRect(x: 0, y: 0, width: 28, height: 28), cornerRadius: 5)
-            context.fill(background, with: .color(Color(red: 224 / 255, green: 31 / 255, blue: 38 / 255)))
-
-            var glyph = Path()
-            glyph.addRect(CGRect(x: 7, y: 5, width: 14, height: 3))
-            glyph.addRect(CGRect(x: 4, y: 10, width: 20, height: 3))
-            glyph.move(to: CGPoint(x: 10, y: 13))
-            glyph.addLine(to: CGPoint(x: 13, y: 13))
-            glyph.addLine(to: CGPoint(x: 12, y: 16))
-            glyph.addLine(to: CGPoint(x: 22, y: 16))
-            glyph.addLine(to: CGPoint(x: 21, y: 21))
-            glyph.addQuadCurve(to: CGPoint(x: 17, y: 24), control: CGPoint(x: 20.5, y: 24))
-            glyph.addLine(to: CGPoint(x: 14, y: 24))
-            glyph.addLine(to: CGPoint(x: 13.5, y: 21))
-            glyph.addLine(to: CGPoint(x: 17, y: 21))
-            glyph.addQuadCurve(to: CGPoint(x: 18, y: 20), control: CGPoint(x: 17.8, y: 21))
-            glyph.addLine(to: CGPoint(x: 18.25, y: 19))
-            glyph.addLine(to: CGPoint(x: 8, y: 19))
-            glyph.closeSubpath()
-            // The toolbar glyph is only 28 points. Keep white edge pixels fully opaque.
-            context.fill(glyph, with: .color(.white), style: FillStyle(antialiased: false))
+    private static let size = NSSize(width: 28, height: 28)
+    private static let image: NSImage = {
+        let image = NSImage(size: size)
+        for name in ["title-logo", "title-logo@2x"] {
+            if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+               let data = try? Data(contentsOf: url),
+               let representation = NSBitmapImageRep(data: data) {
+                representation.size = size
+                image.addRepresentation(representation)
+            }
         }
-        .frame(width: 28, height: 28)
-        .accessibilityHidden(true)
+        return image
+    }()
+
+    var body: some View {
+        Image(nsImage: Self.image)
+            .accessibilityHidden(true)
     }
 }
 

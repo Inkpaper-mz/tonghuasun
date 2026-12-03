@@ -89,6 +89,12 @@ for sz in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$RES_DIR/icon.icns"
 
+# Use native pixel sizes in the 28 pt toolbar slot. Trim the Dock icon's outer padding.
+TITLE_LOGO="$BUILD_TMP/title-logo-source.png"
+sips -c 880 880 "$ICON_PNG" --out "$TITLE_LOGO" >/dev/null
+sips -z 28 28 "$TITLE_LOGO" --out "$RES_DIR/title-logo.png" >/dev/null
+sips -z 56 56 "$TITLE_LOGO" --out "$RES_DIR/title-logo@2x.png" >/dev/null
+
 # ── 5. 编译 Swift 外壳 ──
 echo "  → 编译 SwiftUI 原生客户端"
 SWIFT_SRC=("$ROOT/tools/macos-app/main.swift" "$ROOT/tools/macos-app/GameSession.swift")
